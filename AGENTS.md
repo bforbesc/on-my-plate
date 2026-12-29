@@ -10,6 +10,7 @@ On my plate is a private claude.ai artifact: plain JavaScript modules, no build 
   - `logic.js` holds pure functions: dates, sorting, Notion text and links.
   - `sweep.js` reads Slack and Gmail and asks Claude for suggestions.
   - `tagging.js` is the list of people that opens on `@`.
+  - `tips.js` is the label a button shows on hover, from its `data-tip`.
   - `config.example.js` is the template for `config.js`, which holds one person's Notion links and is ignored by git.
 - `*.test.js`: the tests. `fake-notion.js` stands in for Notion, Slack, Gmail and Claude with made-up data.
 - `preview.js`: serves the page on that made-up data at http://localhost:4173.

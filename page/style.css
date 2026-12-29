@@ -1,9 +1,11 @@
-:root { color-scheme: light; --ink: #1d1d1b; --soft: #686863; --line: #dcdcd6; --ground: #fafaf8; --must: #d3381c; }
+:root { color-scheme: light; --ink: #1d1d1b; --soft: #686863; --line: #dcdcd6; --ground: #fafaf8; --must: #d3381c; --hover: #f0f0ec; }
 * { box-sizing: border-box; min-width: 0; }
 body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.4 -apple-system, BlinkMacSystemFont, Inter, system-ui, sans-serif; letter-spacing: -.01em; overflow-x: clip; }
 button, input, textarea, select { font: inherit; color: inherit; letter-spacing: inherit; }
 button { cursor: pointer; padding: 0; border: 0; background: transparent; text-align: left; }
-:is(button, input, textarea, select, a):focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 6px; }
+:is(button, a, select):focus-visible { outline: 2px solid #85857e; outline-offset: 2px; border-radius: 8px; }
+:is(input, textarea):focus-visible { outline: none; }
+input:focus-visible { box-shadow: 0 1px #85857e; }
 ::placeholder { color: var(--soft); opacity: 1; }
 h1, h2 { margin: 0; font-weight: 600; }
 a { color: inherit; text-underline-offset: 4px; }
@@ -18,12 +20,16 @@ header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content:
 h1 { font-size: 34px; line-height: 1.1; letter-spacing: -.03em; }
 .status { min-height: 44px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; font-size: 14px; color: var(--soft); }
 .status button { min-height: 44px; color: var(--ink); font-weight: 500; text-decoration: underline; text-underline-offset: 4px; }
-.status .icon { width: 44px; margin: 0 -7px; display: grid; place-items: center; font-size: 19px; }
+.status .icon { width: 44px; margin: 0 -7px; border: 4px solid transparent; border-radius: 50%; background-clip: padding-box; display: grid; place-items: center; font-size: 19px; }
+.status .icon:hover { background-color: var(--hover); }
 .status .icon:hover svg { stroke: var(--ink); }
 .undo { display: flex; align-items: center; gap: 8px; }
-.search { flex: 1 1 90px; max-width: 155px; display: flex; align-items: center; gap: 8px; }
+.search { flex: 1 1 90px; max-width: 180px; margin-left: -13px; padding: 0 12px; border: 1px solid transparent; border-radius: 18px; display: flex; align-items: center; gap: 8px; cursor: text; }
+.search:hover { background: var(--hover); }
+.search:focus-within { border-color: #85857e; background: #fff; }
+.search ::-webkit-search-cancel-button { filter: grayscale(1) opacity(.55); cursor: pointer; }
 .search svg { flex: none; font-size: 17px; }
-.status input { width: 100%; height: 44px; padding: 0; border: 0; background: transparent; font-size: 16px; }
+.status input { width: 100%; height: 34px; box-shadow: none; padding: 0; border: 0; background: transparent; font-size: 16px; }
 .status [aria-disabled="true"] { color: var(--soft); text-decoration: none; cursor: default; }
 .checked { margin: -20px 0 -12px; font-size: 14px; color: var(--soft); }
 .suggestion { padding: 14px 14px 14px 22px; border: 1px solid #e4e4df; border-radius: 16px; background: #fff; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; }
@@ -67,7 +73,7 @@ h2 { font-size: 19px; line-height: 30px; letter-spacing: -.02em; }
 
 .face { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; font-weight: 600; letter-spacing: 0; color: var(--ink); }
 .face img { width: 100%; aspect-ratio: 1; border-radius: 50%; object-fit: cover; }
-button.face:hover { box-shadow: 0 0 0 2px var(--ground), 0 0 0 3px var(--ink); }
+button.face:hover { box-shadow: 0 0 0 3px #dcdcd6; }
 button.face:focus-visible { border-radius: 50%; }
 .task { cursor: grab; }
 .task.above { box-shadow: 0 -8px 0 -6px var(--ink); }
@@ -105,7 +111,7 @@ button.face:focus-visible { border-radius: 50%; }
 .files { margin: 4px 0 2px 36px; display: flex; flex-wrap: wrap; gap: 6px; }
 .details .files { margin: 0; }
 .file { position: relative; max-width: 100%; border: 1px solid var(--line); border-radius: 15px; background: #fff; font-size: 14px; overflow: hidden; }
-.file:is(:hover, :focus-within) { border-color: var(--ink); }
+.file:is(:hover, :focus-within) { border-color: #b4b4ad; }
 .file a { min-height: 30px; padding: 0 11px 0 9px; display: flex; align-items: center; gap: 7px; text-decoration: none; }
 .file :focus-visible { outline-offset: -3px; border-radius: 15px; }
 .file a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -132,6 +138,7 @@ button.face:focus-visible { border-radius: 50%; }
 .person-tag button + button { padding: 0 6px; color: var(--soft); }
 .person-tag button + button:hover { color: var(--must); }
 .details textarea { display: block; width: 100%; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: #fff; resize: vertical; font-size: 16px; }
+.details textarea:focus-visible { border-color: #85857e; }
 .details p { margin: 0; color: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; }
 .links a { min-height: 44px; display: flex; align-items: center; }
 
@@ -154,8 +161,10 @@ form.add input { flex: 1; height: 44px; padding: 0; border: 0; background: trans
 .owed { padding: 2px 0 12px 54px; display: flex; flex-direction: column; gap: 10px; }
 #people-list { position: absolute; z-index: 1; width: 280px; margin: 0; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: #fff; box-shadow: 0 8px 28px rgb(0 0 0 / .1); list-style: none; }
 #people-list li { min-height: 44px; padding: 5px 10px; border-radius: 9px; line-height: 18px; display: flex; flex-direction: column; justify-content: center; cursor: pointer; }
-#people-list li:is(:hover, [aria-selected=true]) { background: #f0f0ec; }
+#people-list li:is(:hover, [aria-selected=true]) { background: var(--hover); }
 #people-list small { font-size: 13px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; }
+#tip { position: fixed; z-index: 2; width: max-content; max-width: 280px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 9px; background: #fff; box-shadow: 0 4px 16px rgb(0 0 0 / .08); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; pointer-events: none; animation: appear .12s; }
+@keyframes appear { from { opacity: 0; } }
 .empty { margin: 0; padding: 8px 0; color: var(--soft); }
 
 @media (max-width: 700px) { #app { padding: 32px 22px 40px; } .details { margin-left: 0; } .delete { right: -22px; width: 22px; } }

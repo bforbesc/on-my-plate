@@ -280,3 +280,13 @@ export function takeLink(text) {
   const link = linksIn(text)[0] || null;
   return { text: link ? text.replace(link, "").replace(/\s+/g, " ").trim() : text, link };
 }
+
+// A hover label goes under its button, or above when there is no room, and never off the screen
+
+export function tipPlace(button, label, screen) {
+  const left = button.left + (button.width - label.width) / 2, below = button.top + button.height + 6;
+  return {
+    left: Math.max(8, Math.min(left, screen.width - label.width - 8)),
+    top: below + label.height + 8 > screen.height ? button.top - label.height - 6 : below,
+  };
+}

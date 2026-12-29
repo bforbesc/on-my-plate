@@ -264,3 +264,12 @@ test("under a task, a note shows its text and links, and leaves Google files to 
   assert.deepEqual(show(" \n"), []);
   assert.deepEqual(show("https://docs.google.com/document/d/review-doc-0123456789/edit"), []);
 });
+
+test("a hover label sits centred under its button, stays on screen, and goes above when there is no room below", () => {
+  const label = { width: 100, height: 30 }, screen = { width: 1000, height: 700 };
+  const button = (left, top) => ({ left, top, width: 40, height: 40 });
+  assert.deepEqual(L.tipPlace(button(500, 100), label, screen), { left: 470, top: 146 });
+  assert.deepEqual(L.tipPlace(button(955, 100), label, screen), { left: 892, top: 146 });
+  assert.deepEqual(L.tipPlace(button(0, 100), label, screen), { left: 8, top: 146 });
+  assert.deepEqual(L.tipPlace(button(500, 650), label, screen), { left: 470, top: 614 });
+});

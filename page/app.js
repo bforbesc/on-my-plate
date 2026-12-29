@@ -3,6 +3,7 @@ import * as L from "./logic.js";
 import { createStore } from "./store.js";
 import { sweep } from "./sweep.js";
 import { startTagging, placeList } from "./tagging.js";
+import { startTips } from "./tips.js";
 
 const app = document.getElementById("app");
 const view = { open: null, justOpened: false, swap: null, person: null, search: "", drafts: {}, closed: readClosed(), step: null, checked: "" };
@@ -109,7 +110,7 @@ function face(person, place) {
   const colour = COLOURS[[...person].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % COLOURS.length];
   const photo = store.state.photos.get(fullName(person));
   const inside = photo ? el("img", { src: photo, alt: "", draggable: false, decoding: "sync" }) : initials;
-  return button(inside, () => startSwap(place, person), { className: "face", style: "background:" + colour, title: fullName(person), "aria-label": "Change " + fullName(person) });
+  return button(inside, () => startSwap(place, person), { className: "face", style: "background:" + colour, "data-tip": "Change " + fullName(person), "aria-label": "Change " + fullName(person) });
 }
 
 const isOpened = (task) => Boolean(task.url) && view.open === task.url;
@@ -129,12 +130,12 @@ function card(task, { grouped = false } = {}) {
     ondragend: () => { dragged = null; pressing = false; draw(); },
   },
   el("div", { className: "row" },
-    isOpen ? null : el("span", { className: "grip", title: "Drag to reorder" }, lineIcon("Drag")),
-    button("", () => { if (isOpen) view.open = null; store.finish(task); }, { className: "tick", "aria-label": "Mark done: " + task.title + (must ? ", must happen today" : "") }),
+    isOpen ? null : el("span", { className: "grip", "data-tip": "Drag to reorder" }, lineIcon("Drag")),
+    button("", () => { if (isOpen) view.open = null; store.finish(task); }, { className: "tick", "data-tip": "Mark done", "aria-label": "Mark done: " + task.title + (must ? ", must happen today" : "") }),
     isOpen ? el("div", { className: "title" }, titleField(task), note ? el("small", {}, note) : null)
       : button([task.title || "Untitled", note ? el("small", {}, note) : null], () => openTask(task), { className: "title", "aria-expanded": "false" }),
     faces.length ? el("span", { className: "faces" }, faces) : null,
-    button("×", () => { if (isOpen) view.open = null; store.remove(task); }, { className: "delete", "aria-label": "Delete: " + task.title })),
+    button("×", () => { if (isOpen) view.open = null; store.remove(task); }, { className: "delete", "data-tip": "Delete task", "aria-label": "Delete: " + task.title })),
   L.peopleOf(task).map((person) => swapField(task.url, person, [task])),
   isOpen ? null : underTask(task),
   fileChips([task.source], () => store.change(task, { source: "" }, "Link removed"), task.title),
@@ -147,7 +148,7 @@ function card(task, { grouped = false } = {}) {
 
 function underTask(task) {
   const notes = store.state.notes.get(task.url), source = L.googleFile(task.source) ? null : L.safeLink(task.source);
-  const link = (href) => el("a", { href, target: "_blank", rel: "noopener", draggable: false, title: href }, href.replace(/^https:\/\/(www\.)?/, ""));
+  const link = (href) => el("a", { href, target: "_blank", rel: "noopener", draggable: false, "data-tip": href }, href.replace(/^https:\/\/(www\.)?/, ""));
   const words = notes ? L.notePreview(notes).map((part) => (part.link ? link(part.link) : part.text)) : [];
   if (!words.length && !source) return null;
   return el("div", { className: "under" }, words.length ? el("p", { onclick: (event) => { if (!event.target.closest("a")) openTask(task); } }, words) : null, source ? link(source) : null);
@@ -159,8 +160,8 @@ function fileChips(links, remove, title = "") {
   const chips = [...new Set(links)].filter(L.googleFile).map((link) => {
     const { id, kind } = L.googleFile(link), { name, problem } = store.state.files.get(id) || {};
     const label = name && name !== title ? name : "Google " + kind;
-    const open = el("a", { href: link, target: "_blank", rel: "noopener", draggable: false, title: problem || name, "aria-label": "Open " + (name || "Google " + kind) }, el("i", { className: kind.toLowerCase() }), el("span", {}, label));
-    return el("span", { className: "file" }, open, remove ? button("×", () => remove(link), { "aria-label": "Remove the link to " + (name || "this Google " + kind) }) : null);
+    const open = el("a", { href: link, target: "_blank", rel: "noopener", draggable: false, "data-tip": problem || "Open " + (name || "Google " + kind), "aria-label": "Open " + (name || "Google " + kind) }, el("i", { className: kind.toLowerCase() }), el("span", {}, label));
+    return el("span", { className: "file" }, open, remove ? button("×", () => remove(link), { "data-tip": "Remove link", "aria-label": "Remove the link to " + (name || "this Google " + kind) }) : null);
   });
   return chips.length ? el("div", { className: "files" }, chips) : null;
 }
@@ -226,7 +227,7 @@ function details(task) {
   const waiting = el("select", { id: "waiting", onchange: (event) => store.setWaiting(task, event.target.value || null) },
     [["", "Nobody is waiting"], [L.ON_ME, "They wait on me"], [L.ON_THEM, "I wait on them"]].map(([value, label]) => el("option", { value, ...(value === (task.waiting || "") ? { selected: "" } : {}) }, label)));
   const due = dueField(task);
-  const people = L.peopleOf(task).map((person) => el("span", { className: "person-tag" }, button(fullName(person), () => startSwap(task.url, person), { "aria-label": "Change " + fullName(person) }), button("×", () => store.removePerson(task, person), { "aria-label": "Remove " + fullName(person) })));
+  const people = L.peopleOf(task).map((person) => el("span", { className: "person-tag" }, button(fullName(person), () => startSwap(task.url, person), { "data-tip": "Change person", "aria-label": "Change " + fullName(person) }), button("×", () => store.removePerson(task, person), { "data-tip": "Remove person", "aria-label": "Remove " + fullName(person) })));
   const addPerson = el("form", { onsubmit: (event) => { event.preventDefault(); const name = (view.drafts.person || "").trim(); if (name) { view.drafts.person = ""; draw(); store.addPerson(task, name); } } }, draftInput("person", "Add a person"));
   const source = L.googleFile(task.source) ? null : L.safeLink(task.source), page = L.safeLink(task.url);
   const link = (href, label) => (href ? el("a", { href, target: "_blank", rel: "noopener" }, label) : null);
@@ -288,7 +289,7 @@ const heading = (name, count) => el("div", { className: "heading" }, el("h2", {}
 
 function foldingList(name, count, props, ...content) {
   const isClosed = view.closed.includes(name);
-  const toggle = button([lineIcon(name), name, el("span", {}, String(count))], () => toggleList(name), { id: "toggle-" + name.replaceAll(" ", "-"), className: "fold", "aria-expanded": String(!isClosed) });
+  const toggle = button([lineIcon(name), name, el("span", {}, String(count))], () => toggleList(name), { id: "toggle-" + name.replaceAll(" ", "-"), className: "fold", "data-tip": isClosed ? "Show list" : "Hide list", "aria-expanded": String(!isClosed) });
   return el("section", { "aria-label": name, ...props }, el("div", { className: "heading" }, el("h2", {}, toggle)), ...(isClosed ? [] : content));
 }
 
@@ -323,7 +324,7 @@ function laneSection(lane, tasks) {
 
 function personRow(place, { person, tasks, since }) {
   const pick = () => { view.person = view.person === person ? null : person; draw(); };
-  const filter = button([el("span", { className: "who" }, shortName(person), el("small", {}, plural(tasks.length))), el("span", { className: "age" }, since ? L.age(since, today()) : "")], pick, { "aria-pressed": String(view.person === person) });
+  const filter = button([el("span", { className: "who" }, shortName(person), el("small", {}, plural(tasks.length))), el("span", { className: "age" }, since ? L.age(since, today()) : "")], pick, { "data-tip": view.person === person ? "Show everyone" : "Show only " + shortName(person), "aria-pressed": String(view.person === person) });
   return [el("div", { className: "person" }, face(person, place), filter), swapField(place, person, tasks)];
 }
 
@@ -352,8 +353,8 @@ async function check() {
   update(true);
 }
 
-const iconButton = (icon, label, onclick, props = {}) => button(lineIcon(icon), onclick, { className: "icon", "aria-label": label, title: label, ...props });
-const checkButton = () => (view.step ? button(view.step, check, { id: "check", "aria-disabled": "true" }) : iconButton("Check", "Check Slack and Gmail", check, { id: "check" }));
+const iconButton = (icon, label, tip, onclick, props = {}) => button(lineIcon(icon), onclick, { className: "icon", "data-tip": tip, "aria-label": label, ...props });
+const checkButton = () => (view.step ? button(view.step, check, { id: "check", "aria-disabled": "true" }) : iconButton("Check", "Check Slack and Gmail", "Check Slack and Gmail for tasks", check, { id: "check" }));
 
 function suggestionBar([first, ...rest]) {
   if (!first) return null;
@@ -381,9 +382,9 @@ function draw() {
   app.replaceChildren(...[
     el("header", {}, el("div", { className: "name" }, el("img", { src: ICON, alt: "" }), el("h1", {}, "On my plate"), el("span", {}, new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }).replace(",", ""))),
       el("div", { className: "status" },
-        el("label", { className: "search" }, lineIcon("Search"), el("input", { id: "search", type: "search", "aria-label": "Search tasks", placeholder: "Search", value: view.search, oninput: (event) => { view.search = event.target.value; draw(); } })),
+        el("label", { className: "search", "data-tip": "Search tasks and people" }, lineIcon("Search"), el("input", { id: "search", type: "search", "aria-label": "Search tasks", placeholder: "Search", value: view.search, oninput: (event) => { view.search = event.target.value; draw(); } })),
         undoOffer(state), el("span", { role: "status" }, state.status),
-        ask && state.loaded ? checkButton() : null, iconButton("Refresh", "Refresh", () => update(true)))),
+        ask && state.loaded ? checkButton() : null, iconButton("Refresh", "Refresh", "Refresh from Notion", () => update(true)))),
     view.checked ? el("p", { className: "checked", role: "status" }, view.checked) : null,
     suggestionBar(state.suggestions),
     state.loaded ? el("main", {},
@@ -450,6 +451,7 @@ async function start(saved) {
   if (!mcp) { app.textContent = "This page can't reach Notion here. Open it in Claude while signed in. Your tasks are safe in Notion."; return; }
   connectors = mcp;
   store = createStore(mcp, draw);
+  startTips();
   startTagging({ offer: store.offerPeople, onPick: (user) => store.state.users.set(user.id, user) });
   window.claude.use("sample").then((sample) => { ask = sample; draw(); });
   draw();
