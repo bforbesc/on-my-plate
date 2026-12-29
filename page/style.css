@@ -147,18 +147,24 @@ form { display: flex; align-items: center; gap: 14px; }
 .swap input { flex: 1; max-width: 220px; height: 44px; padding: 0; border: 0; border-bottom: 1px solid var(--ink); background: transparent; font-size: 16px; }
 .swap input:focus-visible { outline: none; }
 .swap a { font-size: 14px; white-space: nowrap; }
-.person + .swap { margin: 0 0 8px 54px; }
+.person + .swap { margin: 0 0 8px 48px; }
 form.add::before { content: "+"; flex: none; width: 23px; text-align: center; font-size: 24px; font-weight: 300; line-height: 1; color: var(--soft); }
 form.add input { flex: 1; height: 44px; padding: 0; border: 0; background: transparent; font-size: 16px; }
 
 .person, .person button:not(.face) { display: flex; align-items: center; gap: 12px; }
-.person button:not(.face) { flex: 1; min-height: 60px; }
-.person .face { width: 42px; height: 42px; font-size: 15px; }
+.person button:not(.face) { flex: 1; min-height: 52px; font-size: 15px; line-height: 20px; }
+.person .face { width: 36px; height: 36px; }
 .person:has([aria-pressed=true]) .face { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--ink); }
 .person .who { flex: 1; font-weight: 500; }
-.person small { display: block; font-size: 14px; font-weight: 400; color: var(--soft); }
-.person .age { flex: none; font-size: 14px; color: var(--soft); }
-.owed { padding: 2px 0 12px 54px; display: flex; flex-direction: column; gap: 10px; }
+.person small { display: block; font-size: 13px; line-height: 18px; font-weight: 400; color: var(--soft); }
+.person .age { flex: none; font-size: 13px; color: var(--soft); }
+.owed { padding: 2px 0 10px 48px; display: flex; flex-direction: column; gap: 8px; }
+.people .title { padding: 12px 0; font-size: 14px; line-height: 20px; }
+.people .tick::before { width: 16px; height: 16px; }
+.people .task .face { width: 26px; height: 26px; font-size: 11px; }
+.people .faces { margin-top: -1px; }
+.people :is(.title small, .under, .file) { font-size: 13px; }
+.people :is(form.add, .details, .swap) :is(input, select, textarea) { font-size: 14px; }
 #people-list { position: absolute; z-index: 1; width: 280px; margin: 0; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: #fff; box-shadow: 0 8px 28px rgb(0 0 0 / .1); list-style: none; }
 #people-list li { min-height: 44px; padding: 5px 10px; border-radius: 9px; line-height: 18px; display: flex; flex-direction: column; justify-content: center; cursor: pointer; }
 #people-list li:is(:hover, [aria-selected=true]) { background: var(--hover); }
