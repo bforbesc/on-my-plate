@@ -207,3 +207,13 @@ test("only a picture kept by Slack is taken from a web link", () => {
   assert.equal(L.slackPictureOf(page("https://pictures.example.com/ana.png")), null);
   assert.equal(L.slackPictureOf(page("https://avatars.slack-edge.com.example.com/ana.png")), null);
 });
+
+test("under a task, a note shows its text and links, and leaves Google files to their own chips", () => {
+  const show = (text, editable = true) => L.notePreview({ text, editable });
+  assert.deepEqual(show("Ask first\n\nSee https://example.com/a and\nhttps://docs.google.com/document/d/review-doc-0123456789/edit"),
+    [{ text: "Ask first\nSee " }, { link: "https://example.com/a" }, { text: " and" }]);
+  assert.deepEqual(show("3 < 4 > 2 ** 1"), [{ text: "3 < 4 > 2 ** 1" }]);
+  assert.deepEqual(show('# Plan\n**Bold** [agenda](https://example.com/b)\n<image source="x" />', false), [{ text: "Plan\nBold agenda " }, { link: "https://example.com/b" }]);
+  assert.deepEqual(show(" \n"), []);
+  assert.deepEqual(show("https://docs.google.com/document/d/review-doc-0123456789/edit"), []);
+});

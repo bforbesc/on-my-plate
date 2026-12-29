@@ -381,7 +381,7 @@ test("replacing a person on several tasks at once is undone at once", async () =
   assert.equal(store.state.status, "Saving");
   await store.idle();
   assert.deepEqual(people(), ['["user://u6"]', '["user://u6"]']);
-  assert.match(store.state.status, /Person changed on 2 tasks/);
+  assert.match(store.state.change, /Person changed on 2 tasks/);
   store.undo();
   await store.idle();
   assert.deepEqual(people(), before);
@@ -505,7 +505,8 @@ test("a failed save is still reported when a later one works", async () => {
   assert.match(store.state.status, /^Not saved, so it was put back\. Busy\.$/);
   store.move(find("Budget request"), "Today");
   await store.idle();
-  assert.equal(store.state.status, "Moved to Today");
+  assert.equal(store.state.change, "Moved to Today");
+  assert.match(store.state.status, /^Updated/);
 });
 
 test("a change to several tasks that stops halfway says how many were saved", async () => {
@@ -555,7 +556,8 @@ test("a person picked for a task that was deleted meanwhile changes nothing", as
   await Promise.all([changing, adding]);
   await store.idle();
   assert.equal(find("Dataset access"), undefined);
-  assert.equal(store.state.status, "Deleted");
+  assert.equal(store.state.change, "Deleted");
+  assert.match(store.state.status, /^Updated/);
 });
 
 test("a note written while the dashboard refreshes is not replaced by the older one", async () => {
@@ -574,15 +576,17 @@ test("a note written while the dashboard refreshes is not replaced by the older 
 test("a change made during a refresh keeps saying Saving until it is saved", async () => {
   const notion = fakeNotion(), said = [];
   notion.delay = 2;
-  const store = createStore(notion, () => said.push(store?.state.status));
+  const isSaved = () => notion.rows.find((row) => row.Task === "Share the test set").Lane === "Done";
+  const store = createStore(notion, () => said.push({ status: store?.state.status, isSaved: isSaved() }));
   const first = store.refresh();
   while (!store.state.loaded) await new Promise((done) => setTimeout(done, 1));
   store.finish(store.state.tasks.find((task) => task.title === "Share the test set"));
   const from = said.length;
   await first;
   await store.idle();
-  assert.equal(said.slice(from).some((status) => status.startsWith("Updated")), false);
-  assert.equal(store.state.status, "Done");
+  assert.equal(said.slice(from).some(({ status, isSaved }) => status.startsWith("Updated") && !isSaved), false);
+  assert.match(store.state.status, /^Updated/);
+  assert.equal(store.state.change, "Done");
 });
 
 test("someone newly put on a task gets their profile and picture without waiting", async () => {
@@ -633,4 +637,26 @@ test("a name written with a space at the end in Notion saves one picture, not on
   await store.loadPhotos(true);
   assert.equal(store.state.photos.has("Marta Reis "), true);
   assert.equal(notion.calls.filter((tool) => tool === "notion-create-attachment").length, 1);
+});
+
+test("the notes of all open tasks are read once, and again only when asked", async () => {
+  const { notion, store, find } = await open();
+  const reads = () => notion.inputs.filter(({ tool, input }) => tool === "notion-fetch" && /\/t\d+$/.test(input.id)).length;
+  const openTasks = store.state.tasks.filter((task) => task.lane !== "Done").length;
+  await store.loadAllNotes();
+  assert.match(store.state.notes.get(find("Send evaluation results").url).text, /table for Monday/);
+  assert.equal(reads(), openTasks);
+  await store.loadAllNotes();
+  assert.equal(reads(), openTasks);
+  await store.loadAllNotes(true);
+  assert.equal(reads(), openTasks * 2);
+});
+
+test("when notes cannot be read, it says so once and stops", async () => {
+  const { notion, store } = await open();
+  notion.fail = { tool: "notion-fetch", error: { code: "tool_error", message: "Too many requests." } };
+  const before = notion.calls.length;
+  await store.loadAllNotes();
+  assert.equal(notion.calls.length, before + 1);
+  assert.match(store.state.status, /^Could not read the notes\./);
 });

@@ -21,12 +21,13 @@ export const explain = (error, server = SERVER) => (isUsedUp(error) ? server + "
 const today = () => L.localDate(new Date());
 
 export function createStore(mcp, onChange) {
-  const state = { tasks: [], suggestions: [], users: new Map(), profiles: new Map(), photos: new Map(), files: new Map(), notes: new Map(), status: "Reading from Notion", canUndo: false, loaded: false };
+  const state = { tasks: [], suggestions: [], users: new Map(), profiles: new Map(), photos: new Map(), files: new Map(), notes: new Map(), status: "Reading from Notion", change: "", changedAt: 0, canUndo: false, loaded: false };
   const soughtPhotos = new Set(), soughtAgain = new Set(), latestText = new Map();
-  let queue = Promise.resolve(), photoQueue = Promise.resolve(), waiting = 0, changes = 0, undoLast = null, failure = null, driveProblem = null, profileProblem = null;
+  let queue = Promise.resolve(), photoQueue = Promise.resolve(), noteQueue = Promise.resolve(), waiting = 0, changes = 0, undoLast = null, failure = null, driveProblem = null, profileProblem = null;
 
   const call = async (tool, input, cache = false) => (await mcp.callTool(SERVER, tool, input, { cache })).payload;
   const updatePage = (url, properties) => call("notion-update-page", { page_id: url, command: "update_properties", properties, allow_async: false });
+  const sayUpdated = () => say("Updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + (profileProblem || ""));
   const say = (status) => { state.status = status; onChange(); };
   const setUndo = (undo) => { undoLast = undo; state.canUndo = Boolean(undo); };
 
@@ -186,7 +187,7 @@ export function createStore(mcp, onChange) {
       if (waiting) return;
       try {
         await readAll();
-        if (!waiting) say("Updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + (profileProblem || ""));
+        if (!waiting) sayUpdated();
       } catch (error) {
         readFailed(error);
       }
@@ -196,11 +197,13 @@ export function createStore(mcp, onChange) {
 
   // Saving
 
-  // The first failure is kept until everything is saved, so a later success does not hide it
+  // The first failure is kept until everything is saved, so a later success does not hide it.
+  // What was changed is kept apart from the status, because most changes can be seen on the page
 
   function save(message, write, putBack, failed = () => "Not saved, so it was put back. ") {
     waiting++;
     changes++;
+    Object.assign(state, { change: message, changedAt: Date.now() });
     say("Saving");
     queue = queue.then(async () => {
       try {
@@ -211,7 +214,7 @@ export function createStore(mcp, onChange) {
         failure ||= failed() + explain(error);
       }
       waiting--;
-      say(waiting ? "Saving" : failure || message);
+      if (waiting) say("Saving"); else if (failure) say(failure); else sayUpdated();
       if (waiting) return;
       failure = null;
       try {
@@ -341,7 +344,7 @@ export function createStore(mcp, onChange) {
       if (tagged.people.length) save(tagged.text, withPeople(current(task), tagged.people), "Person added");
       else save(text, {}, "Renamed");
     } catch (error) {
-      if (isLatest()) save(text, {}, explain(error));
+      if (isLatest()) { save(text, {}, "Renamed"); failure ||= explain(error); }
     }
   }
 
@@ -400,7 +403,7 @@ export function createStore(mcp, onChange) {
     hide(suggestion);
     const { live, before } = apply(task, fields);
     setUndo(() => { apply(live, before); reopen(suggestion, () => updatePage(live.url, L.toProperties(before))); });
-    save("Updated", async () => { await updatePage(live.url, L.toProperties(fields)); await setSuggestion(suggestion, "Accepted"); }, () => { apply(live, before); show(suggestion); });
+    save(fields.lane === "Done" ? "Done" : "Updated", async () => { await updatePage(live.url, L.toProperties(fields)); await setSuggestion(suggestion, "Accepted"); }, () => { apply(live, before); show(suggestion); });
   }
 
   function acceptNew(suggestion, fields) {
@@ -419,14 +422,27 @@ export function createStore(mcp, onChange) {
     const startedAt = changes;
     try {
       const page = await call("notion-fetch", { id: task.url }, { refresh: true });
-      if (changes !== startedAt && state.notes.has(task.url)) return;
+      if (changes !== startedAt && state.notes.has(task.url)) return true;
       const notes = L.readNotes(page.text);
       state.notes.set(task.url, page.truncated ? { ...notes, editable: false } : notes);
       onChange();
       nameFiles();
     } catch (error) {
       say("Could not read the notes. " + explain(error));
+      return false;
     }
+    return true;
+  }
+
+  // Notes also show under closed tasks, so each is read once, and again when asked. A failure stops the rest until the next time
+
+  function loadAllNotes(again = false) {
+    noteQueue = noteQueue.then(async () => {
+      for (const task of state.tasks.filter(({ url, lane }) => url && lane !== "Done")) {
+        if ((again || !state.notes.has(task.url)) && !(await loadNotes(task))) return;
+      }
+    });
+    return noteQueue;
   }
 
   function saveNotes(task, text, message = "Note saved") {
@@ -437,7 +453,7 @@ export function createStore(mcp, onChange) {
   }
 
   return {
-    state, refresh, change, remove, add, rename, offerPeople, addPerson, removePerson, changePerson, answer, loadNotes, saveNotes, loadPhotos,
+    state, refresh, change, remove, add, rename, offerPeople, addPerson, removePerson, changePerson, answer, loadNotes, loadAllNotes, saveNotes, loadPhotos,
     idle: () => queue,
     undo: () => undoLast(),
     finish: (task) => change(task, L.moveTo("Done", today()), "Done"),

@@ -8,7 +8,7 @@ const app = document.getElementById("app");
 const view = { open: null, justOpened: false, swap: null, person: null, search: "", drafts: {}, closed: readClosed(), step: null, checked: "" };
 const COLOURS = ["#ecdcb8", "#cbd8df", "#e6cdc3", "#d5dec6", "#d6d0e0"];
 const VERBS = { New: "Add", "Looks done": "Mark done", Changed: "Update", "Gone quiet": "Accept" };
-const SECTION_ICONS = {
+const ICONS = {
   Today: "M8 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4", // Sun
   Next: "M4 12h16M14 6l6 6-6 6", // Arrow
   Later: "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 7v5l3.5 2", // Clock
@@ -16,6 +16,9 @@ const SECTION_ICONS = {
   "I am waiting on": "M6 3h12M6 21h12M7.5 3v4.5L12 12l4.5-4.5V3M7.5 21v-4.5L12 12l4.5 4.5V21", // Hourglass
   "Waiting on me": "M8 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0M4 21a8 8 0 0 1 16 0", // Person
   "No list yet": "M3 13h5l2 3h4l2-3h5M6 5h12l3 8v6H3v-6z", // Tray
+  Search: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0M16 16l5 5", // Magnifier
+  Check: "M3 5.5h18v13H3zM3.5 6.5L12 13l8.5-6.5", // Envelope
+  Refresh: "M19.9 11a8 8 0 1 0-2.2 6.7M20 5v6h-6", // Turning arrow
 };
 let store = null, connectors = null, ask = null, dragged = null, pressing = false, pressedOutside = false, stale = false, drawing = false, composing = false;
 
@@ -48,6 +51,19 @@ function el(tag, props = {}, ...children) {
 }
 const button = (label, onclick, props = {}) => el("button", { type: "button", onclick, ...props }, label);
 const ICON = drawIcon();
+
+// Undo is offered for a moment, and only when something left the page. Every other change can simply be made again
+
+const LEFT_THE_PAGE = ["Done", "Deleted", "Dismissed"], UNDO_TIME = 15000;
+let undoTimer = null;
+
+function undoOffer({ canUndo, change, changedAt }) {
+  const timeLeft = changedAt + UNDO_TIME - Date.now();
+  clearTimeout(undoTimer);
+  if (!canUndo || !LEFT_THE_PAGE.includes(change) || timeLeft <= 0) return null;
+  undoTimer = setTimeout(draw, timeLeft);
+  return el("span", { className: "undo" }, change, button("Undo", () => store.undo()));
+}
 
 // A field remembers the value it was drawn with, so only what was typed in it is kept or saved, never an older text from Notion
 
@@ -121,9 +137,20 @@ function card(task, { grouped = false, lane = null } = {}) {
     faces.length ? el("span", { className: "faces" }, faces) : null,
     button("×", () => { if (isOpen) view.open = null; store.remove(task); }, { className: "delete", "aria-label": "Delete: " + task.title })),
   L.peopleOf(task).map((person) => swapField(task.url, person, [task])),
+  isOpen ? null : underTask(task),
   fileChips([task.source], () => store.change(task, { source: "" }, "Link removed"), task.title),
-  isOpen ? details(task) : null);
+  isOpen ? details(task) : noteFiles(task));
   return node;
+}
+
+// The note and the link of a closed task. A click on the words opens the task
+
+function underTask(task) {
+  const notes = store.state.notes.get(task.url), source = L.googleFile(task.source) ? null : L.safeLink(task.source);
+  const link = (href) => el("a", { href, target: "_blank", rel: "noopener", draggable: false, title: href }, href.replace(/^https:\/\/(www\.)?/, ""));
+  const words = notes ? L.notePreview(notes).map((part) => (part.link ? link(part.link) : part.text)) : [];
+  if (!words.length && !source) return null;
+  return el("div", { className: "under" }, words.length ? el("p", { onclick: (event) => { if (!event.target.closest("a")) openTask(task); } }, words) : null, source ? link(source) : null);
 }
 
 // Google files show as their own name, like in Google Docs, with a cross to take the link off. The file itself is never touched
@@ -227,10 +254,10 @@ function notesBox(task) {
 
 // Lists
 
-function sectionIcon(name) {
+function lineIcon(name) {
   const shape = (tag, attributes) => { const node = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value); return node; };
   const icon = shape("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
-  icon.append(shape("path", { d: SECTION_ICONS[name] }));
+  icon.append(shape("path", { d: ICONS[name] }));
   return icon;
 }
 
@@ -253,11 +280,11 @@ const block = ({ person, tasks }, lane) => el("div", { className: "block" + (per
   person ? swapField(lane, person, tasks) : null,
   tasks.map((task) => card(task, { grouped: Boolean(person), lane })));
 
-const heading = (name, count) => el("div", { className: "heading" }, el("h2", {}, sectionIcon(name), name), el("span", {}, String(count)));
+const heading = (name, count) => el("div", { className: "heading" }, el("h2", {}, lineIcon(name), name), el("span", {}, String(count)));
 
 function foldingList(name, count, props, ...content) {
   const isClosed = view.closed.includes(name);
-  const toggle = button([sectionIcon(name), name, el("span", {}, String(count))], () => toggleList(name), { id: "toggle-" + name.replaceAll(" ", "-"), className: "fold", "aria-expanded": String(!isClosed) });
+  const toggle = button([lineIcon(name), name, el("span", {}, String(count))], () => toggleList(name), { id: "toggle-" + name.replaceAll(" ", "-"), className: "fold", "aria-expanded": String(!isClosed) });
   return el("section", { "aria-label": name, ...props }, el("div", { className: "heading" }, el("h2", {}, toggle)), ...(isClosed ? [] : content));
 }
 
@@ -302,7 +329,8 @@ async function check() {
   update(true);
 }
 
-const checkButton = () => button(view.step || "Check Slack and Gmail", check, { id: "check", "aria-disabled": view.step ? "true" : null });
+const iconButton = (icon, label, onclick, props = {}) => button(lineIcon(icon), onclick, { className: "icon", "aria-label": label, title: label, ...props });
+const checkButton = () => (view.step ? button(view.step, check, { id: "check", "aria-disabled": "true" }) : iconButton("Check", "Check Slack and Gmail", check, { id: "check" }));
 
 function suggestionBar([first, ...rest]) {
   if (!first) return null;
@@ -329,9 +357,10 @@ function draw() {
   drawing = true;
   app.replaceChildren(...[
     el("header", {}, el("div", { className: "name" }, el("img", { src: ICON, alt: "" }), el("h1", {}, "On my plate"), el("span", {}, new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }).replace(",", ""))),
-      el("div", { className: "status" }, el("span", { role: "status" }, state.status),
-        state.canUndo ? button("Undo", () => store.undo()) : null, ask && state.loaded ? checkButton() : null, button("Refresh", () => update(true)),
-        el("input", { id: "search", type: "search", "aria-label": "Search tasks", placeholder: "Search", value: view.search, oninput: (event) => { view.search = event.target.value; draw(); } }))),
+      el("div", { className: "status" },
+        el("label", { className: "search" }, lineIcon("Search"), el("input", { id: "search", type: "search", "aria-label": "Search tasks", placeholder: "Search", value: view.search, oninput: (event) => { view.search = event.target.value; draw(); } })),
+        undoOffer(state), el("span", { role: "status" }, state.status),
+        ask && state.loaded ? checkButton() : null, iconButton("Refresh", "Refresh", () => update(true)))),
     view.checked ? el("p", { className: "checked", role: "status" }, view.checked) : null,
     suggestionBar(state.suggestions),
     state.loaded ? el("main", {},
@@ -389,7 +418,7 @@ addEventListener("keydown", (event) => {
   if (event.key === "e" && open) { view.open = null; store.finish(open); }
 });
 
-const update = (again) => store.refresh(again).then(() => store.loadPhotos(again));
+const update = (again) => store.refresh(again).then(() => Promise.all([store.loadPhotos(again), store.loadAllNotes(again)]));
 
 async function start(saved) {
   Object.assign(view.drafts, saved?.drafts);

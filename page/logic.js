@@ -40,6 +40,14 @@ export function readNotes(pageText) {
   return { text: fromMarkdown(body), editable: !/[*~`$<[_{]/.test(leftover) };
 }
 
+// What shows under a task: the words and links of its note, without formatting marks. Google files are left out, as they show by name
+
+export function notePreview({ text, editable }) {
+  const plain = editable ? text : text.replace(/<[^>]*>/g, "").replace(/\[([^\]]*)\]\((https?:[^)]+)\)/g, "$1 $2").replace(/\*\*|~~|^#+ /gm, "");
+  const kept = plain.split(URL_PART).filter((part) => !googleFile(part)).join("").replace(/\s*\n\s*/g, "\n").trim();
+  return kept.split(URL_PART).filter(Boolean).map((part) => (safeLink(part) ? { link: part } : { text: part }));
+}
+
 // The photo page: a heading with a name, then that person's photo
 
 export function readPhotos(pageText) {
