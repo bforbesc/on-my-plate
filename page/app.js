@@ -138,7 +138,7 @@ function card(task, { grouped = false } = {}) {
     button("×", () => { if (isOpen) view.open = null; store.remove(task); }, { className: "delete", "data-tip": "Delete task", "aria-label": "Delete: " + task.title })),
   L.peopleOf(task).map((person) => swapField(task.url, person, [task])),
   isOpen ? null : underTask(task),
-  fileChips([task.source], () => store.change(task, { source: "" }, "Link removed"), task.title),
+  fileChips([task.source], () => store.change(task, { source: "" }, "Link removed")),
   isOpen ? details(task) : noteFiles(task));
   node.task = task;
   return node;
@@ -156,11 +156,11 @@ function underTask(task) {
 
 // Google files and Notion pages show as their own name, with a cross to take the link off. The file itself is never touched
 
-function fileChips(links, remove, title = "") {
+function fileChips(links, remove) {
   const chips = [...new Set(links)].filter(L.linkedFile).map((link) => {
     const { app, id, kind, name: nameInLink } = L.linkedFile(link), { name = nameInLink, problem } = store.state.files.get(id) || {};
-    const any = app + " " + kind, label = name && name !== title ? name : any;
-    const open = el("a", { href: link, target: "_blank", rel: "noopener", draggable: false, "data-tip": problem || "Open " + (name || any), "aria-label": "Open " + (name || any) }, el("i", { className: kind.toLowerCase() }), el("span", {}, label));
+    const any = app + " " + kind;
+    const open = el("a", { href: link, target: "_blank", rel: "noopener", draggable: false, "data-tip": problem || "Open " + (name || any), "aria-label": "Open " + (name || any) }, el("i", { className: kind.toLowerCase() }), el("span", {}, name || any));
     return el("span", { className: "file" }, open, remove ? button("×", () => remove(link), { "data-tip": "Remove link", "aria-label": "Remove the link to " + (name || "this " + any) }) : null);
   });
   return chips.length ? el("div", { className: "files" }, chips) : null;
