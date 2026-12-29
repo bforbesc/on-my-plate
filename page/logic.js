@@ -40,11 +40,11 @@ export function readNotes(pageText) {
   return { text: fromMarkdown(body), editable: !/[*~`$<[_{]/.test(leftover) };
 }
 
-// What shows under a task: the words and links of its note, without formatting marks. Google files are left out, as they show by name
+// What shows under a task: the words and links of its note, without formatting marks. Google files and Notion pages are left out, as they show by name
 
 export function notePreview({ text, editable }) {
   const plain = editable ? text : text.replace(/<[^>]*>/g, "").replace(/\[([^\]]*)\]\((https?:[^)]+)\)/g, "$1 $2").replace(/\*\*|~~|^#+ /gm, "");
-  const kept = plain.split(URL_PART).filter((part) => !googleFile(part)).join("").replace(/\s*\n\s*/g, "\n").trim();
+  const kept = plain.split(URL_PART).filter((part) => !linkedFile(part)).join("").replace(/\s*\n\s*/g, "\n").trim();
   return kept.split(URL_PART).filter(Boolean).map((part) => (safeLink(part) ? { link: part } : { text: part }));
 }
 
@@ -262,17 +262,26 @@ export function reorder(tasks, lane, dragged, target, isBelow) {
 
 export const safeLink = (url) => (/^https:\/\//.test(url || "") ? url : null);
 
-// Links to Google files
+// Links to Google files and Notion pages
 
 const KINDS = { "docs.google.com/document": "Doc", "docs.google.com/spreadsheets": "Sheet", "docs.google.com/presentation": "Slides", "docs.google.com/forms": "Form", "drive.google.com/file": "File", "drive.google.com/open": "File", "drive.google.com/drive": "Folder" };
 
-export function googleFile(url) {
+function googleFile(url) {
   const [, place, rest] = (url || "").match(/^https:\/\/((?:docs|drive)\.google\.com\/\w+)(.*)/) || [];
   const id = rest?.match(/(?:\/d\/|\/folders\/|[?&]id=)([\w-]{20,})/)?.[1];
-  return KINDS[place] && id ? { id, kind: KINDS[place] } : null;
+  return KINDS[place] && id ? { app: "Google", id, kind: KINDS[place] } : null;
 }
 
-export const linksIn = (text) => text.match(/https:\/\/[^\s<>]+/g) || [];
+// The address of a Notion page often holds its name, which shows until Notion gives the real one
+
+function notionPage(url) {
+  const [, name, id] = (url || "").match(/^https:\/\/(?:(?:www|app)\.)?notion\.(?:com|so)\/(?:[^?#]*\/)?(?:([\w-]+)-)?([0-9a-f]{32})(?=[?#]|$)/) || [];
+  return id ? { app: "Notion", id, kind: "Page", name: name?.replaceAll("-", " ") } : null;
+}
+
+export const linkedFile = (url) => googleFile(url) || notionPage(url);
+
+export const linksIn = (text) => text.match(/https:\/\/[^\s<>"]+/g) || [];
 
 export const withoutLink = (text, link) => text.replace(/[ \t]*(https:\/\/[^\s<>]+)/g, (found, url) => (url === link ? "" : found));
 

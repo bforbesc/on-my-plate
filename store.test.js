@@ -206,6 +206,26 @@ test("Google files on tasks and in notes get their real name, asked once", async
   assert.equal(notion.calls.filter((tool) => tool === "get_file_metadata").length, 2);
 });
 
+test("Notion pages on tasks get their real name, asked once", async () => {
+  const { notion, store, find } = await open();
+  const id = "0123456789abcdef0123456789abcdef", asked = () => notion.inputs.filter(({ tool, input }) => tool === "notion-fetch" && input.id === id).length;
+  store.change(find("Share the test set"), { source: "https://app.notion.com/p/team/Course-outline-" + id });
+  await store.idle();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(store.state.files.get(id).name, "Course outline 2027");
+  await store.refresh();
+  assert.equal(asked(), 1);
+});
+
+test("a Notion page that cannot be read says why", async () => {
+  const { notion, store, find } = await open();
+  notion.fail = { tool: "notion-fetch", error: { code: "tool_error", message: "Page not found." } };
+  store.change(find("Share the test set"), { source: "https://app.notion.com/p/0123456789abcdef0123456789abcdef" });
+  await store.idle();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(store.state.files.get("0123456789abcdef0123456789abcdef"), { problem: "Page not found." });
+});
+
 test("without Google Drive the tasks still load, and the link says why it has no name", async () => {
   const notion = fakeNotion();
   notion.fail = { tool: "get_file_metadata", error: { code: "approval_required" } };

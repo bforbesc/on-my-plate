@@ -16,7 +16,7 @@ export function fakeNotion() {
   add("t4", "Comment on the paper draft", "Today", "P2", ["u2", "u1"], onMe(4));
   add("t5", "Pick a review date", "Next", "P2", ["u3"], onMe(1));
   add("t6", "Budget request", "Next", "P2", [], { "date:Due:start": day(3), Source: "https://docs.google.com/spreadsheets/d/budget-sheet-0123456789/edit#gid=0" });
-  add("t7", "Update the course notes", "Later", "P3");
+  add("t7", "Update the course notes", "Later", "P3", [], { Source: "https://app.notion.com/p/team/Course-outline-fedcba9876543210fedcba9876543210?source=copy_link" });
   add("t8", "Dataset access", undefined, undefined, ["u4"], { ...onThem(6), Source: "https://example.com/doc" });
   add("t9", "Cluster quota", undefined, undefined, ["u4"], onThem(3));
   add("t10", "Logo approval", undefined, undefined, [], { ...onThem(8), "Other people": "Northwind" });
@@ -53,7 +53,7 @@ export function fakeNotion() {
       const row = { url: "https://app.notion.com/p/n" + next++, "Other people": "", Source: "", "Suggestion key": "" }; write(row, pages[0].properties); rows.push(row); return { pages: [{ url: row.url + "?pvs=204" }] };
     },
     "notion-search": ({ query }) => ({ results: users.filter((u) => u.id !== "u2" && u.name.split(" ")[0] === query.split(" ")[0]).map((u) => ({ url: "https://app.notion.com/p/profile-" + u.id })) }),
-    "notion-fetch": ({ id }) => ({ text: id.includes("/profile-") ? (notes[id] || '<page url="' + id + '">') + '\n{"Notion User":["user://' + id.split("-").pop() + '"]}' : notes[id] ? "<content>\n" + notes[id] + "\n</content>" : "<blank-page>This page is blank</blank-page>" }),
+    "notion-fetch": ({ id }) => ({ title: "Course outline 2027 ", text: id.includes("/profile-") ? (notes[id] || '<page url="' + id + '">') + '\n{"Notion User":["user://' + id.split("-").pop() + '"]}' : notes[id] ? "<content>\n" + notes[id] + "\n</content>" : "<blank-page>This page is blank</blank-page>" }),
   };
   tools["notion-delete-pages"] = ({ page_ids: [id], user_confirmed }) => {
     if (!user_confirmed) throw { code: "tool_error", message: "Nothing was trashed." };

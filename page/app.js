@@ -147,21 +147,21 @@ function card(task, { grouped = false } = {}) {
 // The note and the link of a closed task. A click on the words opens the task
 
 function underTask(task) {
-  const notes = store.state.notes.get(task.url), source = L.googleFile(task.source) ? null : L.safeLink(task.source);
+  const notes = store.state.notes.get(task.url), source = L.linkedFile(task.source) ? null : L.safeLink(task.source);
   const link = (href) => el("a", { href, target: "_blank", rel: "noopener", draggable: false, "data-tip": href }, href.replace(/^https:\/\/(www\.)?/, ""));
   const words = notes ? L.notePreview(notes).map((part) => (part.link ? link(part.link) : part.text)) : [];
   if (!words.length && !source) return null;
   return el("div", { className: "under" }, words.length ? el("p", { onclick: (event) => { if (!event.target.closest("a")) openTask(task); } }, words) : null, source ? link(source) : null);
 }
 
-// Google files show as their own name, like in Google Docs, with a cross to take the link off. The file itself is never touched
+// Google files and Notion pages show as their own name, with a cross to take the link off. The file itself is never touched
 
 function fileChips(links, remove, title = "") {
-  const chips = [...new Set(links)].filter(L.googleFile).map((link) => {
-    const { id, kind } = L.googleFile(link), { name, problem } = store.state.files.get(id) || {};
-    const label = name && name !== title ? name : "Google " + kind;
-    const open = el("a", { href: link, target: "_blank", rel: "noopener", draggable: false, "data-tip": problem || "Open " + (name || "Google " + kind), "aria-label": "Open " + (name || "Google " + kind) }, el("i", { className: kind.toLowerCase() }), el("span", {}, label));
-    return el("span", { className: "file" }, open, remove ? button("×", () => remove(link), { "data-tip": "Remove link", "aria-label": "Remove the link to " + (name || "this Google " + kind) }) : null);
+  const chips = [...new Set(links)].filter(L.linkedFile).map((link) => {
+    const { app, id, kind, name: nameInLink } = L.linkedFile(link), { name = nameInLink, problem } = store.state.files.get(id) || {};
+    const any = app + " " + kind, label = name && name !== title ? name : any;
+    const open = el("a", { href: link, target: "_blank", rel: "noopener", draggable: false, "data-tip": problem || "Open " + (name || any), "aria-label": "Open " + (name || any) }, el("i", { className: kind.toLowerCase() }), el("span", {}, label));
+    return el("span", { className: "file" }, open, remove ? button("×", () => remove(link), { "data-tip": "Remove link", "aria-label": "Remove the link to " + (name || "this " + any) }) : null);
   });
   return chips.length ? el("div", { className: "files" }, chips) : null;
 }
@@ -229,7 +229,7 @@ function details(task) {
   const due = dueField(task);
   const people = L.peopleOf(task).map((person) => el("span", { className: "person-tag" }, button(fullName(person), () => startSwap(task.url, person), { "data-tip": "Change person", "aria-label": "Change " + fullName(person) }), button("×", () => store.removePerson(task, person), { "data-tip": "Remove person", "aria-label": "Remove " + fullName(person) })));
   const addPerson = el("form", { onsubmit: (event) => { event.preventDefault(); const name = (view.drafts.person || "").trim(); if (name) { view.drafts.person = ""; draw(); store.addPerson(task, name); } } }, draftInput("person", "Add a person"));
-  const source = L.googleFile(task.source) ? null : L.safeLink(task.source), page = L.safeLink(task.url);
+  const source = L.linkedFile(task.source) ? null : L.safeLink(task.source), page = L.safeLink(task.url);
   const link = (href, label) => (href ? el("a", { href, target: "_blank", rel: "noopener" }, label) : null);
 
   return el("div", { className: "details" },

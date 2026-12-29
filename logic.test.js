@@ -182,13 +182,13 @@ test("links and page mentions come back from Notion as plain links", () => {
 
 test("Google links are recognised by kind, other links are not", () => {
   const id = "1uMOPzSiMkwijOJXYl5tuFyCawbrbGy17";
-  assert.deepEqual(L.googleFile("https://docs.google.com/document/d/" + id + "/edit?tab=t.0#heading=h.x"), { id, kind: "Doc" });
-  assert.deepEqual(L.googleFile("https://docs.google.com/spreadsheets/u/1/d/" + id + "/edit#gid=0"), { id, kind: "Sheet" });
-  assert.deepEqual(L.googleFile("https://docs.google.com/presentation/d/" + id), { id, kind: "Slides" });
-  assert.deepEqual(L.googleFile("https://drive.google.com/file/d/" + id + "/view"), { id, kind: "File" });
-  assert.deepEqual(L.googleFile("https://drive.google.com/open?id=" + id), { id, kind: "File" });
-  assert.deepEqual(L.googleFile("https://drive.google.com/drive/folders/" + id), { id, kind: "Folder" });
-  for (const url of ["https://example.com/document/d/" + id, "https://docs.google.com.example.com/document/d/" + id, "http://docs.google.com/document/d/" + id, "", null]) assert.equal(L.googleFile(url), null);
+  assert.deepEqual(L.linkedFile("https://docs.google.com/document/d/" + id + "/edit?tab=t.0#heading=h.x"), { app: "Google", id, kind: "Doc" });
+  assert.deepEqual(L.linkedFile("https://docs.google.com/spreadsheets/u/1/d/" + id + "/edit#gid=0"), { app: "Google", id, kind: "Sheet" });
+  assert.deepEqual(L.linkedFile("https://docs.google.com/presentation/d/" + id), { app: "Google", id, kind: "Slides" });
+  assert.deepEqual(L.linkedFile("https://drive.google.com/file/d/" + id + "/view"), { app: "Google", id, kind: "File" });
+  assert.deepEqual(L.linkedFile("https://drive.google.com/open?id=" + id), { app: "Google", id, kind: "File" });
+  assert.deepEqual(L.linkedFile("https://drive.google.com/drive/folders/" + id), { app: "Google", id, kind: "Folder" });
+  for (const url of ["https://example.com/document/d/" + id, "https://docs.google.com.example.com/document/d/" + id, "http://docs.google.com/document/d/" + id, "", null]) assert.equal(L.linkedFile(url), null);
 });
 
 test("a link pasted in a task is taken out of its text", () => {
@@ -272,4 +272,16 @@ test("a hover label sits centred under its button, stays on screen, and goes abo
   assert.deepEqual(L.tipPlace(button(955, 100), label, screen), { left: 892, top: 146 });
   assert.deepEqual(L.tipPlace(button(0, 100), label, screen), { left: 8, top: 146 });
   assert.deepEqual(L.tipPlace(button(500, 650), label, screen), { left: 470, top: 614 });
+});
+
+test("Notion links are recognised, with the name in the address until the real one is known", () => {
+  const id = "0123456789abcdef0123456789abcdef", page = (name) => ({ app: "Notion", id, kind: "Page", name });
+  assert.deepEqual(L.linkedFile("https://app.notion.com/p/team/Launch-plan-" + id + "?source=copy_link"), page("Launch plan"));
+  assert.deepEqual(L.linkedFile("https://www.notion.so/team/Launch-plan-" + id + "#" + id.replace("0", "f")), page("Launch plan"));
+  assert.deepEqual(L.linkedFile("https://app.notion.com/p/" + id + "?v=" + id.replace("0", "f")), page(undefined));
+  for (const url of ["https://example.com/Launch-plan-" + id, "https://app.notion.com.example.com/p/" + id, "http://app.notion.com/p/" + id, "https://app.notion.com/login"]) assert.equal(L.linkedFile(url), null);
+});
+
+test("under a task, a Notion link in the note is left to its own chip", () => {
+  assert.deepEqual(L.notePreview({ text: "Read https://app.notion.com/p/team/Launch-plan-0123456789abcdef0123456789abcdef", editable: true }), [{ text: "Read" }]);
 });

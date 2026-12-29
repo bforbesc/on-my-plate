@@ -76,21 +76,32 @@ export function createStore(mcp, onChange) {
     }
   }
 
-  // Google files are named on the side, so a slow or refused Google Drive never holds up the tasks
+  // Google files and Notion pages are named on the side, so a slow or refused answer never holds up the tasks
 
   async function nameFiles() {
     const links = [...state.tasks.map((task) => task.source), ...[...state.notes.values()].flatMap((notes) => L.linksIn(notes.text))];
-    for (const { id } of links.map(L.googleFile).filter(Boolean)) {
+    for (const { app, id } of links.map(L.linkedFile).filter(Boolean)) {
       if (state.files.has(id)) continue;
       state.files.set(id, {});
-      state.files.set(id, driveProblem ? { problem: driveProblem } : await readFileName(id));
+      state.files.set(id, await (app === "Notion" ? readPageName(id) : readFileName(id)));
       onChange();
     }
   }
 
-  async function readFileName(id) {
+  const LASTING = { staleTime: 3600000, gcTime: 604800000 };
+
+  async function readPageName(id) {
     try {
-      const { payload } = await mcp.callTool("Google Drive", "get_file_metadata", { fileId: id, excludeContentSnippets: true }, { cache: { staleTime: 3600000, gcTime: 604800000 } });
+      return { name: (await call("notion-fetch", { id }, LASTING)).title.trim() };
+    } catch (error) {
+      return { problem: explain(error) };
+    }
+  }
+
+  async function readFileName(id) {
+    if (driveProblem) return { problem: driveProblem };
+    try {
+      const { payload } = await mcp.callTool("Google Drive", "get_file_metadata", { fileId: id, excludeContentSnippets: true }, { cache: LASTING });
       return { name: payload.title };
     } catch (error) {
       const problem = explain(error, "Google Drive");

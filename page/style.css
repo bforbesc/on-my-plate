@@ -124,6 +124,8 @@ button.face:focus-visible { border-radius: 50%; }
 .file .sheet { background: #22885a; }
 .file .slides { background: #d99a1c; }
 .file .form { background: #7248b5; }
+.file .page { width: 14px; border: 1.5px solid var(--ink); border-radius: 3px; background: #fff; display: grid; place-items: center; font: 700 9px/1 Georgia, serif; }
+.file .page::before { content: "N"; }
 
 .details { margin: 8px 0 4px 36px; display: grid; gap: 10px; font-size: 14px; }
 .moves, .fields, .links { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; }
