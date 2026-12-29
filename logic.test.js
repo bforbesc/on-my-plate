@@ -196,6 +196,7 @@ test("an uploaded picture on a People Directory page can be read, any other icon
   const page = (icon) => '<page url="https://app.notion.com/p/0123456789abcdef0123456789abcdef"' + icon + '>\n<content>Hello</content>';
   assert.equal(L.pictureOf(page(' icon="https://s3-us-west-2.amazonaws.com/secure.notion-static.com/f1/Ana_Silva.jpg"'), "s1"),
     "notion-file-block://01234567-89ab-cdef-0123-456789abcdef/f1?space_id=s1&name=Ana_Silva.jpg");
+  assert.equal(L.pictureOf(page(' icon="attachment:f2:Ana_Silva.jpg"'), "s1"), "notion-file-block://01234567-89ab-cdef-0123-456789abcdef/f2?space_id=s1&name=Ana_Silva.jpg");
   assert.equal(L.pictureOf(page(' icon="https://avatars.example.com/ana.png"'), "s1"), null);
   assert.equal(L.pictureOf(page(""), "s1"), null);
 });

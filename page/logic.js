@@ -54,7 +54,7 @@ export const isPageOf = (id, pageText) => pageText.match(/"Notion User":\[([^\]]
 const ownTag = (pageText) => pageText.match(/<page [^>]*>/)?.[0] || "";
 
 export function pictureOf(pageText, space) {
-  const [, page, file, name] = ownTag(pageText).match(/url="[^"]*\/([0-9a-f]{32})".* icon="https:\/\/[^"]*\/secure\.notion-static\.com\/([^/"]+)\/([^"]+)"/) || [];
+  const [, page, file, name] = ownTag(pageText).match(/url="[^"]*\/([0-9a-f]{32})".* icon="(?:https:\/\/[^"]*\/secure\.notion-static\.com\/|attachment:)([^/":]+)[/:]([^"]+)"/) || [];
   return page ? "notion-file-block://" + page.replace(/(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-") + "/" + file + "?space_id=" + space + "&name=" + name : null;
 }
 
