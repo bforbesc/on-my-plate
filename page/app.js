@@ -268,7 +268,12 @@ function lineIcon(name) {
 
 const draftInput = (key, placeholder, label = placeholder) => el("input", { id: "draft-" + key, "data-people": ["person", "swap"].includes(key) ? "whole" : "mention", "aria-label": label, placeholder, autocomplete: "off", value: view.drafts[key] || "", oninput: (event) => { view.drafts[key] = event.target.value; } });
 
+// The line stays quiet until it is used: the hint about names shows only while the cursor is in it
+
 function addLine(place, label) {
+  const field = draftInput(place, "New task", "New task in " + label);
+  field.onfocus = () => { field.placeholder = "New task, @name to tag"; };
+  field.onblur = () => { field.placeholder = "New task"; };
   return el("form", { className: "add", onsubmit: async (event) => {
     event.preventDefault();
     const text = view.drafts[place] || "";
@@ -277,7 +282,7 @@ function addLine(place, label) {
     draw();
     if (!(await store.add(text, place))) view.drafts[place] = (text + " " + view.drafts[place]).trim();
     draw();
-  } }, draftInput(place, "New task, @name to tag", "New task in " + label));
+  } }, field);
 }
 
 const block = ({ person, tasks }, lane) => el("div", { className: "block" + (person ? " grouped" : "") },
