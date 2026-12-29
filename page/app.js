@@ -288,8 +288,10 @@ const block = ({ person, tasks }, lane) => el("div", { className: "block" + (per
 
 const heading = (name, count) => el("div", { className: "heading" }, el("h2", {}, lineIcon(name), name), el("span", {}, String(count)));
 
+// A search opens every list, so nothing it finds stays hidden
+
 function foldingList(name, count, props, ...content) {
-  const isClosed = view.closed.includes(name);
+  const isClosed = view.closed.includes(name) && !view.search;
   const toggle = button([lineIcon(name), name, el("span", {}, String(count))], () => toggleList(name), { id: "toggle-" + name.replaceAll(" ", "-"), className: "fold", "data-tip": isClosed ? "Show list" : "Hide list", "aria-expanded": String(!isClosed) });
   return el("section", { "aria-label": name, ...props }, el("div", { className: "heading" }, el("h2", {}, toggle)), ...(isClosed ? [] : content));
 }
@@ -316,11 +318,11 @@ const dropZone = (lane) => ({
 });
 
 function laneSection(lane, tasks) {
-  const main = lane === "Today", mine = L.inLane(tasks, lane);
+  const main = lane === "Today", mine = L.inLane(tasks, lane), props = { className: "lane" + (main ? " main" : ""), ...dropZone(lane) };
   const done = store.state.tasks.filter((task) => task.lane === "Done" && task.doneOn?.slice(0, 10) === today()).length;
-  return el("section", { className: "lane" + (main ? " main" : ""), "aria-label": lane, ...dropZone(lane) },
-    heading(lane, main ? mine.length + " to do, " + done + " done" : mine.length),
-    el("div", { className: "blocks" }, main && !mine.length ? el("p", { className: "empty" }, "Nothing on your plate today") : null, L.groupTasks(mine).map((group) => block(group, lane)), addLine(lane, lane)));
+  const blocks = el("div", { className: "blocks" }, main && !mine.length ? el("p", { className: "empty" }, "Nothing on your plate today") : null, L.groupTasks(mine).map((group) => block(group, lane)), addLine(lane, lane));
+  if (["Later", "Ongoing"].includes(lane)) return foldingList(lane, mine.length, props, blocks);
+  return el("section", { "aria-label": lane, ...props }, heading(lane, main ? mine.length + " to do, " + done + " done" : mine.length), blocks);
 }
 
 function personRow(place, { person, tasks, since }) {
