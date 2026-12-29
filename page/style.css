@@ -59,7 +59,7 @@ main { flex: 1 0 auto; display: grid; grid-template-columns: 13fr 10fr 7.5fr; ga
 .heading h2:has(.fold) { flex: 1; }
 h2 { font-size: 19px; line-height: 30px; letter-spacing: -.02em; }
 .main h2 { font-size: 26px; }
-.people h2 { color: var(--soft); }
+.people h2 { font-size: 16px; color: var(--soft); }
 .blocks { padding-top: 14px; display: flex; flex-direction: column; gap: 15px; }
 .main .blocks { gap: 20px; }
 .block { display: flex; flex-direction: column; gap: 10px; }
