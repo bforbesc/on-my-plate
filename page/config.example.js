@@ -1,4 +1,4 @@
-// Copy this file to config.js and fill in your own Notion links. README.md says how to make each page and where to find its link.
+// Copy this file to config.js and fill in your own Notion links. docs/setup.md says how to make each page and where to find its link.
 export const TASKS = "TASKS-DATA-SOURCE-ID";
 export const ACTIVE_TASKS = "https://app.notion.com/p/TASKS-DATABASE?v=ACTIVE-VIEW";
 export const DONE_TASKS = "https://app.notion.com/p/TASKS-DATABASE?v=DONE-VIEW";
