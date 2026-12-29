@@ -231,15 +231,16 @@ export function orderFor(priority, tasks) {
   return priority === "P1" ? Math.min(1, ...orders) - 1 : Math.max(0, ...orders) + 1;
 }
 
-// Which tasks get a new order when one is dropped above or below another. Tasks shown under one person move together.
-// Mostly that is only what was dragged. When there is no room between its neighbours, the whole list is numbered again
+// Where a task ends up when dropped above or below another. Tasks shown under one person move together,
+// and a task of someone else goes before or after them, never in between
 
-export function reorder(tasks, lane, dragged, target, isBelow) {
-  const show = (all) => (lane ? groupTasks(inLane(all, lane)) : iWaitOn(all)).map((block) => block.tasks);
-  const isHere = show(tasks).some((block) => block.includes(dragged));
+const shownIn = (lane) => (all) => (lane ? groupTasks(inLane(all, lane)) : iWaitOn(all)).map((block) => block.tasks);
+
+function arrange(tasks, lane, dragged, target, isBelow) {
+  const show = shownIn(lane), isHere = show(tasks).some((block) => block.includes(dragged));
   const blocks = show(isHere ? tasks : tasks.filter((task) => task !== dragged));
   const home = blocks.find((block) => block.includes(dragged)), goal = blocks.find((block) => block.includes(target));
-  if (!goal) return [[dragged, { order: orderFor(null, tasks) }]];
+  if (!goal) return null;
 
   const joins = goal === home || (goal.length > 1 && peopleOf(goal[0])[0] === peopleOf(dragged)[0]);
   const moving = joins || !home ? [isHere ? dragged : { ...dragged, lane, waiting: lane ? dragged.waiting : ON_THEM }] : home;
@@ -247,7 +248,27 @@ export function reorder(tasks, lane, dragged, target, isBelow) {
   const insert = joins ? place : place > rest.length / 2 ? rest.length : 0;
   const filled = [...rest.slice(0, insert), ...moving, ...rest.slice(insert)];
   const wanted = blocks.filter((block) => block !== home || block === goal).flatMap((block) => (block === goal ? filled : block));
+  const isSame = isHere && blocks.flat().every((task, i) => task === wanted[i]);
+  return { isHere, isSame, moving, wanted, joins, rest, insert };
+}
 
+// The task the drop line goes next to, or its whole block when it lands outside a person's group. Nothing when dropping changes nothing
+
+export function landing(tasks, lane, dragged, target, isBelow) {
+  const place = arrange(tasks, lane, dragged, target, isBelow);
+  if (!place || place.isSame) return null;
+  const { joins, rest, insert } = place;
+  if (!joins) return { task: target, isBelow: insert > 0, isWhole: true };
+  return rest[insert] ? { task: rest[insert], isBelow: false, isWhole: false } : { task: rest.at(-1), isBelow: true, isWhole: false };
+}
+
+// Which tasks get a new order. Mostly that is only what was dragged. When there is no room between its neighbours, the whole list is numbered again
+
+export function reorder(tasks, lane, dragged, target, isBelow) {
+  const place = arrange(tasks, lane, dragged, target, isBelow), show = shownIn(lane);
+  if (!place) return [[dragged, { order: orderFor(null, tasks) }]];
+  if (place.isSame) return [];
+  const { isHere, moving, wanted } = place;
   const first = wanted.indexOf(moving[0]), before = wanted[first - 1], after = wanted[first + moving.length];
   const start = before ? before.order : after ? after.order - moving.length - 1 : 0, step = after ? (after.order - start) / (moving.length + 1) : 1;
   const spaced = new Map(moving.map((task, i) => [task, start + step * (i + 1)])), numbered = new Map(wanted.map((task, i) => [task, i + 1]));

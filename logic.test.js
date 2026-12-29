@@ -307,3 +307,24 @@ test("other links are named from their address, with the site when it is not a k
   assert.deepEqual(show("https://claude.ai.example.com/pricing"), ["claude.ai.example.com", "Pricing · claude.ai.example.com"]);
   assert.deepEqual(show("https://claude.ai@example.com/pricing")[0], "claude.ai@example.com");
 });
+
+test("the drop line shows where a task will really land", () => {
+  const ana = { people: ["ana"] };
+  const list = [next("a", 1), next("b", 2, ana), next("c", 3, ana), next("d", 4)], away = task({ title: "x", lane: "Later" }), hers = task({ title: "y", lane: "Later", ...ana });
+  const all = [...list, away, hers], named = (title) => all.find((other) => other.title === title);
+  const line = (title, onto, isBelow) => { const place = L.landing(all, "Next", named(title), named(onto), isBelow); return place && [place.task.title, place.isBelow ? "below" : "above", place.isWhole ? "block" : "task"].join(" "); };
+  assert.equal(line("x", "a", true), "a below block");
+  assert.equal(line("x", "b", true), "b above block", "someone else's task never goes inside a person's group");
+  assert.equal(line("x", "c", true), "c below block");
+  assert.equal(line("y", "b", true), "c above task", "that person's own task does");
+  assert.equal(line("y", "c", true), "c below task");
+  assert.equal(line("c", "b", false), "b above task");
+  assert.equal(line("a", "d", true), "d below block");
+});
+
+test("no drop line where dropping changes nothing", () => {
+  const all = [next("a", 1), next("b", 2), next("c", 3)], [a, b, c] = all;
+  assert.equal(L.landing(all, "Next", a, a, true), null);
+  assert.equal(L.landing(all, "Next", a, b, false), null);
+  assert.equal(L.landing(all, "Next", c, b, true), null);
+});

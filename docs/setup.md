@@ -109,3 +109,4 @@ Copy `skill/dashboard-sweep` to `~/.claude/skills/`, and replace the two `collec
 1. The status in the header says "Updated" and the time.
 2. Add a task in Today. It appears in the Tasks database in Notion.
 3. Tick it off. It moves to Done in Notion.
+4. Press the undo arrow at the top. It comes back.

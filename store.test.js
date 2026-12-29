@@ -60,7 +60,7 @@ test("a failed save puts the card back, says why and is not repeated", async () 
   assert.equal(find("Budget request").lane, "Next");
   assert.match(store.state.status, /Reconnect Notion/);
   assert.equal(notion.calls.filter((c) => c === "notion-update-page").length, 1);
-  assert.equal(store.state.canUndo, false);
+  assert.equal(store.nextUndo(), undefined);
 });
 
 test("two quick changes both survive the refresh in between", async () => {
@@ -301,7 +301,7 @@ test("a delete that fails puts the task back and says why", async () => {
   await store.idle();
   assert.equal(find("Budget request").lane, "Next");
   assert.match(store.state.status, /Not saved, so it was put back/);
-  assert.equal(store.state.canUndo, false);
+  assert.equal(store.nextUndo(), undefined);
 });
 
 test("a task deleted right after it was added is deleted in Notion too", async () => {
@@ -428,7 +428,7 @@ test("replacing a person on several tasks at once is undone at once", async () =
   assert.equal(store.state.status, "Saving");
   await store.idle();
   assert.deepEqual(people(), ['["user://u6"]', '["user://u6"]']);
-  assert.match(store.state.change, /Person changed on 2 tasks/);
+  assert.match(store.nextUndo().message, /Person changed on 2 tasks/);
   store.undo();
   await store.idle();
   assert.deepEqual(people(), before);
@@ -552,7 +552,7 @@ test("a failed save is still reported when a later one works", async () => {
   assert.match(store.state.status, /^Not saved, so it was put back\. Busy\.$/);
   store.move(find("Budget request"), "Today");
   await store.idle();
-  assert.equal(store.state.change, "Moved to Today");
+  assert.equal(store.nextUndo().message, "Moved to Today");
   assert.match(store.state.status, /^Updated/);
 });
 
@@ -603,7 +603,7 @@ test("a person picked for a task that was deleted meanwhile changes nothing", as
   await Promise.all([changing, adding]);
   await store.idle();
   assert.equal(find("Dataset access"), undefined);
-  assert.equal(store.state.change, "Deleted");
+  assert.equal(store.nextUndo().message, "Deleted");
   assert.match(store.state.status, /^Updated/);
 });
 
@@ -633,7 +633,7 @@ test("a change made during a refresh keeps saying Saving until it is saved", asy
   await store.idle();
   assert.equal(said.slice(from).some(({ status, isSaved }) => status.startsWith("Updated") && !isSaved), false);
   assert.match(store.state.status, /^Updated/);
-  assert.equal(store.state.change, "Done");
+  assert.equal(store.nextUndo().message, "Done");
 });
 
 test("someone newly put on a task gets their profile and picture without waiting", async () => {
@@ -729,4 +729,91 @@ test("dropping a task where it already is saves nothing", async () => {
   store.move(find("Budget request"), "Next", []);
   await store.idle();
   assert.equal(notion.calls.length, calls);
+});
+
+test("undo goes back one change at a time, the latest first", async () => {
+  const { store, find, row } = await open();
+  store.finish(find("Share the test set"));
+  store.finish(find("Budget request"));
+  store.remove(find("Cluster quota"));
+  await store.idle();
+  assert.deepEqual([store.nextUndo().message, store.nextUndo().task.title], ["Deleted", "Cluster quota"]);
+  store.undo();
+  assert.deepEqual([store.nextUndo().message, store.nextUndo().task.title], ["Done", "Budget request"]);
+  store.undo();
+  store.undo();
+  assert.equal(store.nextUndo(), undefined);
+  await store.idle();
+  assert.deepEqual([row("Cluster quota").Lane, row("Budget request").Lane, row("Share the test set").Lane], [undefined, "Next", "Today"]);
+});
+
+test("the last 100 changes can be undone", async () => {
+  const { store, find, row } = await open();
+  for (let day = 1; day <= 120; day++) store.change(find("Budget request"), { order: day }, "Moved");
+  let undone = 0;
+  while (store.nextUndo()) { store.undo(); undone++; }
+  await store.idle();
+  assert.equal(undone, 100);
+  assert.equal(row("Budget request").Order, 20);
+});
+
+test("a finished task can still be brought back to its list after the page is opened again", async () => {
+  const { notion, store, find, row } = await open();
+  store.finish(find("Budget request"));
+  store.finish(find("Dataset access"));
+  await store.idle();
+  const kept = JSON.parse(JSON.stringify(store.finished()));
+  assert.deepEqual(kept.map(({ lane }) => lane), ["Next", null]);
+  assert.doesNotMatch(JSON.stringify(kept), /Budget|Dataset/, "only the address and the list are kept, never the text");
+
+  const later = createStore(notion, () => {}, [...kept, { url: "https://app.notion.com/p/gone", lane: "Today" }]);
+  assert.equal(later.nextUndo(), undefined, "not before the tasks are read");
+  await later.refresh();
+  assert.equal(later.nextUndo().task.title, "Dataset access", "a task that is gone is skipped");
+  later.undo();
+  later.undo();
+  await later.idle();
+  assert.equal(later.nextUndo(), undefined);
+  assert.deepEqual([row("Budget request").Lane, row("Dataset access").Lane, row("Budget request")["date:Done on:start"]], ["Next", undefined, undefined]);
+  assert.deepEqual(later.finished(), []);
+});
+
+test("a finished task that was reopened in Notion is not offered again", async () => {
+  const { notion, store, find, row } = await open();
+  store.finish(find("Budget request"));
+  await store.idle();
+  row("Budget request").Lane = "Later";
+  const later = createStore(notion, () => {}, store.finished());
+  await later.refresh();
+  assert.equal(later.nextUndo(), undefined);
+});
+
+test("a save that fails loses only its own step, and an undo can be tried again when Notion is away", async () => {
+  const { notion, store, find, row } = await open();
+  store.finish(find("Share the test set"));
+  await store.idle();
+  notion.fail = { tool: "notion-update-page", error: { code: "server_unavailable", message: "x" } };
+  store.finish(find("Budget request"));
+  await store.idle();
+  assert.equal(store.nextUndo().task.title, "Share the test set");
+  store.undo();
+  await store.idle();
+  assert.equal(find("Share the test set").lane, "Done");
+  assert.equal(store.nextUndo().task.title, "Share the test set");
+  notion.fail = null;
+  store.undo();
+  await store.idle();
+  assert.equal(row("Share the test set").Lane, "Today");
+});
+
+test("an undo that Notion refuses for good does not block the ones before it", async () => {
+  const { notion, store, find } = await open();
+  store.finish(find("Share the test set"));
+  store.finish(find("Budget request"));
+  await store.idle();
+  notion.fail = { tool: "notion-update-page", error: { code: "tool_error", message: "That page is gone." } };
+  store.undo();
+  await store.idle();
+  assert.match(store.state.status, /That page is gone/);
+  assert.equal(store.nextUndo().task.title, "Share the test set");
 });

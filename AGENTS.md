@@ -6,10 +6,11 @@ On my plate is a private claude.ai artifact: plain JavaScript modules, no build 
 
 - `page/`: everything the artifact serves.
   - `app.js` draws the page and handles clicks, keys and dragging.
-  - `store.js` reads and saves through the Notion connector, with Undo.
+  - `store.js` reads and saves through the Notion connector. Each save is a step that Undo can take back, up to 100. Finished tasks from the last 7 days can also be brought back after a reload.
   - `logic.js` holds pure functions: dates, sorting, Notion text and links.
   - `sweep.js` reads Slack and Gmail and asks Claude for suggestions.
   - `tagging.js` is the list of people that opens on `@`.
+  - `motion.js` makes tasks glide to their new place, and draws the line and card shown while dragging.
   - `tips.js` is the label a button shows on hover, from its `data-tip`.
   - `config.example.js` is the template for `config.js`, which holds one person's Notion links and is ignored by git.
 - `*.test.js`: the tests. `fake-notion.js` stands in for Notion, Slack, Gmail and Claude with made-up data.

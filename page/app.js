@@ -4,9 +4,10 @@ import { createStore } from "./store.js";
 import { sweep } from "./sweep.js";
 import { startTagging, placeList } from "./tagging.js";
 import { startTips } from "./tips.js";
+import { glideFrom, hideLine, isStill, placesIn, showGhost, showLine } from "./motion.js";
 
 const app = document.getElementById("app");
-const view = { open: null, justOpened: false, swap: null, person: null, search: "", drafts: {}, closed: readClosed(), step: null, checked: "" };
+const view = { open: null, justOpened: false, swap: null, person: null, search: "", drafts: {}, closed: recall("closed-lists"), arrived: null, step: null, checked: "" };
 const COLOURS = ["#ecdcb8", "#cbd8df", "#e6cdc3", "#d5dec6", "#d6d0e0"];
 const VERBS = { New: "Add", "Looks done": "Mark done", Changed: "Update", "Gone quiet": "Accept" };
 const ICONS = {
@@ -18,23 +19,29 @@ const ICONS = {
   "Waiting on me": "M8 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0M4 21a8 8 0 0 1 16 0", // Person
   "No list yet": "M3 13h5l2 3h4l2-3h5M6 5h12l3 8v6H3v-6z", // Tray
   Drag: "M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01", // Six dots
+  Undo: "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3", // Arrow back
   Search: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0M16 16l5 5", // Magnifier
   Check: "M3 5.5h18v13H3zM3.5 6.5L12 13l8.5-6.5", // Envelope
   Refresh: "M19.9 11a8 8 0 1 0-2.2 6.7M20 5v6h-6", // Turning arrow
 };
 let store = null, connectors = null, ask = null, dragged = null, pressing = false, pressedOutside = false, stale = false, drawing = false, composing = false;
 
-// Which lists are closed is remembered in this browser. Without that memory they simply start open.
+// This browser remembers which lists are closed, and the address and list of finished tasks, for Undo.
+// Without that memory lists start open and Undo starts empty
 
-function readClosed() {
-  try { return JSON.parse(localStorage.getItem("closed-lists")) || []; } catch { return []; }
+function recall(name) {
+  try { return JSON.parse(localStorage.getItem(name)) || []; } catch { return []; }
+}
+
+function keep(name, value) {
+  try { localStorage.setItem(name, JSON.stringify(value)); } catch { /* not remembered */ }
 }
 
 function toggleList(name) {
   const isClosed = view.closed.includes(name);
   view.closed = isClosed ? view.closed.filter((other) => other !== name) : [...view.closed, name];
   if (!isClosed) view.person = null;
-  try { localStorage.setItem("closed-lists", JSON.stringify(view.closed)); } catch { /* not remembered */ }
+  keep("closed-lists", view.closed);
   draw();
 }
 
@@ -54,17 +61,37 @@ function el(tag, props = {}, ...children) {
 const button = (label, onclick, props = {}) => el("button", { type: "button", onclick, ...props }, label);
 const ICON = drawIcon();
 
-// Undo is offered for a moment, and only when something left the page. Every other change can simply be made again
+// Finishing is saved at once, but the task stays a moment in its place, ticked, before it goes
 
-const LEFT_THE_PAGE = ["Done", "Deleted", "Dismissed"], UNDO_TIME = 15000;
-let undoTimer = null;
+const LEAVE_TIME = 700, ARRIVE_TIME = 1400;
+const leaving = new Map();
 
-function undoOffer({ canUndo, change, changedAt }) {
-  const timeLeft = changedAt + UNDO_TIME - Date.now();
-  clearTimeout(undoTimer);
-  if (!canUndo || !LEFT_THE_PAGE.includes(change) || timeLeft <= 0) return null;
-  undoTimer = setTimeout(draw, timeLeft);
-  return el("span", { className: "undo" }, change, button("Undo", () => store.undo()));
+function finish(task) {
+  if (isOpened(task)) view.open = null;
+  if (task.url && !isStill()) {
+    leaving.set(task.url, { lane: task.lane, leftAt: Date.now() });
+    setTimeout(() => { leaving.delete(task.url); draw(); }, LEAVE_TIME);
+  }
+  store.finish(task);
+}
+
+const stillShown = (task) => (task.lane === "Done" && leaving.has(task.url) ? { ...task, ...leaving.get(task.url) } : task);
+
+// Undo takes back the latest change, then the one before it. What came back, or was just dropped, lights up for a moment
+
+const arrive = (task) => { view.arrived = { url: task.url, at: Date.now(), isNew: true }; };
+
+function undo() {
+  const step = store.nextUndo();
+  if (!step) return;
+  arrive(step.task);
+  store.undo();
+}
+
+function undoButton() {
+  const step = store.nextUndo(), isBack = ["Done", "Deleted", "Dismissed"].includes(step?.message);
+  const what = !step ? "Nothing to undo" : (isBack ? "Bring back: " : "Undo: " + step.message + ", ") + step.task.title;
+  return iconButton("Undo", what, what, undo, { id: "undo", "aria-disabled": step ? null : "true" });
 }
 
 // A field remembers the value it was drawn with, so only what was typed in it is kept or saved, never an older text from Notion
@@ -124,14 +151,17 @@ function card(task, { grouped = false } = {}) {
   const faces = L.peopleOf(task).slice(grouped ? 1 : 0).map((person) => face(person, task.url));
   const waitingNote = task.waiting === L.ON_THEM && task.lane ? "Waiting for a reply" : "";
   const note = [L.subtitle(task, today()), waitingNote].filter(Boolean).join(", ");
+  const isArriving = task.url && view.arrived?.url === task.url && Date.now() - view.arrived.at < ARRIVE_TIME;
+  const since = task.leftAt || (isArriving ? view.arrived.at : null); // A redraw goes on with the animation instead of starting it again
   const node = el("article", {
-    className: "task" + (must ? " must" : "") + (isFaded(task) ? " faded" : ""), draggable: !isOpen,
-    ondragstart: (event) => { dragged = task; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", task.title); },
-    ondragend: () => { dragged = null; pressing = false; draw(); },
+    className: "task" + (must ? " must" : "") + (isFaded(task) ? " faded" : "") + (task.leftAt ? " leaving" : isArriving ? " arrived" : ""), draggable: !isOpen,
+    "data-move": task.url, style: since ? "--since: " + (since - Date.now()) + "ms" : null,
+    ondragstart: (event) => { dragged = task; node.classList.add("lifted"); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", task.title); showGhost(event, task.title); },
+    ondragend: () => { dragged = null; pressing = false; hideLine(); draw(); },
   },
   el("div", { className: "row" },
     isOpen ? null : el("span", { className: "grip", "data-tip": "Drag to reorder" }, lineIcon("Drag")),
-    button("", () => { if (isOpen) view.open = null; store.finish(task); }, { className: "tick", "data-tip": "Mark done", "aria-label": "Mark done: " + task.title + (must ? ", must happen today" : "") }),
+    button("", () => finish(task), { className: "tick", "data-tip": "Mark done", "aria-label": "Mark done: " + task.title + (must ? ", must happen today" : "") }),
     isOpen ? el("div", { className: "title" }, titleField(task), note ? el("small", {}, note) : null)
       : button([task.title || "Untitled", note ? el("small", {}, note) : null], () => openTask(task), { className: "title", "aria-expanded": "false" }),
     faces.length ? el("span", { className: "faces" }, faces) : null,
@@ -201,15 +231,18 @@ function closeTask() {
   draw();
 }
 
-// The tasks may have been read again during the drag, so both are looked up by their page
+// The tasks may have been read again during the drag, so they are looked up by their page
+
+const latest = (old) => old && store.state.tasks.find((task) => task === old || (task.url && task.url === old.url));
 
 function dropOn(lane, onto, isBelow) {
-  const latest = (old) => old && store.state.tasks.find((task) => task === old || (task.url && task.url === old.url));
+  hideLine();
   const task = latest(dragged), target = latest(onto);
   dragged = null;
   pressing = false;
   const isThere = task && task.lane === lane && (lane || task.waiting === L.ON_THEM);
   if (!task || task === target || (!target && isThere)) return draw();
+  arrive(task);
   store.move(task, lane, L.reorder(store.state.tasks, lane, task, target, isBelow));
   draw();
 }
@@ -270,7 +303,7 @@ function addLine(place, label) {
   const field = draftInput(place, "New task", "New task in " + label);
   field.onfocus = () => { field.placeholder = "New task, @name to tag"; };
   field.onblur = () => { field.placeholder = "New task"; };
-  return el("form", { className: "add", onsubmit: async (event) => {
+  return el("form", { className: "add", "data-move": "add " + place, onsubmit: async (event) => {
     event.preventDefault();
     const text = view.drafts[place] || "";
     if (!text.trim()) return;
@@ -281,22 +314,23 @@ function addLine(place, label) {
   } }, field);
 }
 
-const block = ({ person, tasks }, lane) => el("div", { className: "block" + (person ? " grouped" : "") },
-  person ? el("div", { className: "group" + (view.person && view.person !== person ? " faded" : "") }, face(person, lane), el("b", {}, shortName(person)), el("span", {}, plural(tasks.length))) : null,
+const block = ({ person, tasks }, lane) => el("div", { className: "block" + (person ? " grouped" : ""), "data-block": "" },
+  person ? el("div", { className: "group" + (view.person && view.person !== person ? " faded" : ""), "data-move": lane + " " + person }, face(person, lane), el("b", {}, shortName(person)), el("span", {}, plural(tasks.length))) : null,
   person ? swapField(lane, person, tasks) : null,
   tasks.map((task) => card(task, { grouped: Boolean(person) })));
 
-const heading = (name, count) => el("div", { className: "heading" }, el("h2", {}, lineIcon(name), name), el("span", {}, String(count)));
+const heading = (name, count) => el("div", { className: "heading", "data-move": name }, el("h2", {}, lineIcon(name), name), el("span", {}, String(count)));
 
 // A search opens every list, so nothing it finds stays hidden
 
 function foldingList(name, count, props, ...content) {
   const isClosed = view.closed.includes(name) && !view.search;
   const toggle = button([lineIcon(name), name, el("span", {}, String(count))], () => toggleList(name), { id: "toggle-" + name.replaceAll(" ", "-"), className: "fold", "data-tip": isClosed ? "Show list" : "Hide list", "aria-expanded": String(!isClosed) });
-  return el("section", { "aria-label": name, ...props }, el("div", { className: "heading" }, el("h2", {}, toggle)), ...(isClosed ? [] : content));
+  return el("section", { "aria-label": name, ...props }, el("div", { className: "heading", "data-move": name }, el("h2", {}, toggle)), ...(isClosed ? [] : content));
 }
 
-// Anywhere in a list counts: the nearest task shows a line above or below it, and that is where the dragged one goes
+// Anywhere in a list counts: the task nearest to the cursor decides where the dragged one goes, and a line shows that place.
+// In a list without tasks, or a closed one, the line goes under its heading
 
 function nearestTask({ currentTarget, clientY }) {
   const places = [...currentTarget.querySelectorAll(".task")].map((node) => {
@@ -306,14 +340,18 @@ function nearestTask({ currentTarget, clientY }) {
   return places.sort((a, b) => a.distance - b.distance)[0] || {};
 }
 
-function markPlace({ node, isBelow } = {}) {
-  for (const marked of app.querySelectorAll(".above, .below")) marked.classList.remove("above", "below");
-  if (dragged && node && node.task !== dragged) node.classList.add(isBelow ? "below" : "above");
+function markPlace(section, lane, { node, isBelow }) {
+  const task = latest(dragged);
+  if (!task) return hideLine();
+  if (!node) return showLine(section.querySelector(".heading"), true);
+  const place = latest(node.task) && L.landing(store.state.tasks, lane, task, latest(node.task), isBelow);
+  const next = place && [...section.querySelectorAll(".task")].find((other) => latest(other.task) === place.task);
+  if (next) showLine(place.isWhole ? next.closest("[data-block]") : next, place.isBelow); else hideLine();
 }
 
 const dropZone = (lane) => ({
-  ondragover: (event) => { event.preventDefault(); markPlace(nearestTask(event)); },
-  ondragleave: (event) => { if (!event.currentTarget.contains(event.relatedTarget)) markPlace(); },
+  ondragover: (event) => { event.preventDefault(); markPlace(event.currentTarget, lane, nearestTask(event)); },
+  ondragleave: (event) => { if (!event.currentTarget.contains(event.relatedTarget)) hideLine(); },
   ondrop: (event) => { event.preventDefault(); const { node, isBelow } = nearestTask(event); dropOn(lane, node?.task, isBelow); },
 });
 
@@ -322,20 +360,20 @@ function laneSection(lane, tasks) {
   const done = store.state.tasks.filter((task) => task.lane === "Done" && task.doneOn?.slice(0, 10) === today()).length;
   const blocks = el("div", { className: "blocks" }, main && !mine.length ? el("p", { className: "empty" }, "Nothing on your plate today") : null, L.groupTasks(mine).map((group) => block(group, lane)), addLine(lane, lane));
   if (["Later", "Ongoing"].includes(lane)) return foldingList(lane, mine.length, props, blocks);
-  return el("section", { "aria-label": lane, ...props }, heading(lane, main ? mine.length + " to do, " + done + " done" : mine.length), blocks);
+  return el("section", { "aria-label": lane, ...props }, heading(lane, main ? mine.filter((task) => !task.leftAt).length + " to do, " + done + " done" : mine.length), blocks);
 }
 
 function personRow(place, { person, tasks, since }) {
   const pick = () => { view.person = view.person === person ? null : person; draw(); };
   const filter = button([el("span", { className: "who" }, shortName(person), el("small", {}, plural(tasks.length))), el("span", { className: "age" }, since ? L.age(since, today()) : "")], pick, { "data-tip": view.person === person ? "Show everyone" : "Show only " + shortName(person), "aria-pressed": String(view.person === person) });
-  return [el("div", { className: "person" }, face(person, place), filter), swapField(place, person, tasks)];
+  return [el("div", { className: "person", "data-move": place + " " + person }, face(person, place), filter), swapField(place, person, tasks)];
 }
 
 function peopleColumn(tasks) {
   const onMe = L.waitingOnMe(tasks), onThem = L.iWaitOn(tasks);
   return el("aside", { className: "column people", "aria-label": "People" },
     foldingList("I am waiting on", onThem.reduce((sum, row) => sum + row.tasks.length, 0), dropZone(null),
-      onThem.map((row) => el("div", {}, row.person ? personRow("waiting", row) : null, el("div", { className: row.person ? "owed" : "" }, row.tasks.map((task) => card(task, { grouped: true }))))),
+      onThem.map((row) => el("div", { "data-block": "" }, row.person ? personRow("waiting", row) : null, el("div", { className: row.person ? "owed" : "" }, row.tasks.map((task) => card(task, { grouped: true }))))),
       addLine("waiting", "I am waiting on")),
     foldingList("Waiting on me", tasks.filter((task) => task.waiting === L.ON_ME && task.lane !== "Done" && L.peopleOf(task).length).length, {},
       onMe.length ? onMe.flatMap((row) => personRow("me", row)) : el("p", { className: "empty" }, "Nobody")));
@@ -379,15 +417,15 @@ function draw() {
   const { state } = store, focused = document.activeElement;
   const kept = focused?.id && app.contains(focused) ? { id: focused.id, value: focused.value, start: focused.selectionStart, end: focused.selectionEnd, typed: focused.matches("input, textarea"), edited: isEdited(focused) } : null;
   const control = !kept && focused?.matches("button, a") && app.contains(focused) ? { node: focused, place: alike(focused).indexOf(focused) } : null;
-  const tasks = state.tasks.filter(matchesSearch), lost = L.unplaced(tasks);
+  const tasks = state.tasks.map(stillShown).filter(matchesSearch), before = placesIn(app), lost = L.unplaced(tasks);
   if (![...L.waitingOnMe(tasks), ...L.iWaitOn(tasks)].some(({ person }) => person === view.person)) view.person = null;
   drawing = true;
   app.replaceChildren(...[
     el("header", {}, el("div", { className: "name" }, el("img", { src: ICON, alt: "" }), el("h1", {}, "On my plate"), el("span", {}, new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }).replace(",", ""))),
       el("div", { className: "status" },
         el("label", { className: "search", "data-tip": "Search tasks and people" }, lineIcon("Search"), el("input", { id: "search", type: "search", "aria-label": "Search tasks", placeholder: "Search", value: view.search, oninput: (event) => { view.search = event.target.value; draw(); } })),
-        undoOffer(state), el("span", { role: "status" }, state.status),
-        ask && state.loaded ? checkButton() : null, iconButton("Refresh", "Refresh", "Refresh from Notion", () => update(true)))),
+        el("span", { role: "status" }, state.status),
+        state.loaded ? undoButton() : null, ask && state.loaded ? checkButton() : null, iconButton("Refresh", "Refresh", "Refresh from Notion", () => update(true)))),
     view.checked ? el("p", { className: "checked", role: "status" }, view.checked) : null,
     suggestionBar(state.suggestions),
     state.loaded ? el("main", {},
@@ -417,8 +455,21 @@ function draw() {
     view.swap.justOpened = false;
   }
   view.justOpened = false;
+  if (view.arrived?.isNew) app.querySelector(".arrived")?.scrollIntoView({ block: "nearest", behavior: isStill() ? "auto" : "smooth" });
+  glideFrom(before, app, view.arrived?.isNew ? view.arrived.url : null);
+  if (view.arrived) view.arrived.isNew = false;
+  if (state.loaded) keepFinished();
   drawing = false;
   placeList();
+}
+
+// Written only when it changed here, so a second open window does not lose what this one remembers
+
+let keptFinished = "";
+function keepFinished() {
+  const finished = store.finished(), text = JSON.stringify(finished);
+  if (text !== keptFinished) keep("finished-tasks", finished);
+  keptFinished = text;
 }
 
 // A redraw between press and release would lose the click, so it waits
@@ -438,11 +489,13 @@ addEventListener("click", () => {
 
 addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeTask();
-  if (!store || event.metaKey || event.ctrlKey || event.altKey || event.target.closest?.("input, textarea, select")) return;
+  if (!store || event.altKey || event.target.closest?.("input, textarea, select")) return;
+  if ((event.metaKey || event.ctrlKey) && event.key === "z" && !event.shiftKey) { event.preventDefault(); undo(); }
+  if (event.metaKey || event.ctrlKey) return;
   const open = store.state.tasks.find(isOpened);
   if (event.key === "n") { event.preventDefault(); document.getElementById("draft-Today")?.focus(); }
   if (event.key === "/") { event.preventDefault(); document.getElementById("search")?.focus(); }
-  if (event.key === "e" && open) { view.open = null; store.finish(open); }
+  if (event.key === "e" && open) finish(open);
 });
 
 const update = (again) => store.refresh(again).then(() => Promise.all([store.loadPhotos(again), store.loadAllNotes(again)]));
@@ -453,7 +506,7 @@ async function start(saved) {
   const mcp = window.claude ? await window.claude.use("mcp") : null;
   if (!mcp) { app.textContent = "This page can't reach Notion here. Open it in Claude while signed in. Your tasks are safe in Notion."; return; }
   connectors = mcp;
-  store = createStore(mcp, draw);
+  store = createStore(mcp, draw, recall("finished-tasks"));
   startTips();
   startTagging({ offer: store.offerPeople, onPick: (user) => store.state.users.set(user.id, user) });
   window.claude.use("sample").then((sample) => { ask = sample; draw(); });

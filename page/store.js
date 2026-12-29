@@ -20,16 +20,17 @@ const isUsedUp = (error) => Boolean(error.message?.includes("usage_limit_reached
 export const explain = (error, server = SERVER) => (isUsedUp(error) ? server + "'s limit for your workspace is used up for now." : null) || REASONS[error.code]?.replaceAll(SERVER, server) || error.message;
 const today = () => L.localDate(new Date());
 
-export function createStore(mcp, onChange) {
-  const state = { tasks: [], suggestions: [], users: new Map(), profiles: new Map(), photos: new Map(), files: new Map(), notes: new Map(), status: "Reading from Notion", change: "", changedAt: 0, canUndo: false, loaded: false };
+const STEPS = 100;
+
+export function createStore(mcp, onChange, finishedBefore = []) {
+  const state = { tasks: [], suggestions: [], users: new Map(), profiles: new Map(), photos: new Map(), files: new Map(), notes: new Map(), status: "Reading from Notion", loaded: false };
   const soughtPhotos = new Set(), soughtAgain = new Set(), latestText = new Map(), noAccess = new Map();
-  let queue = Promise.resolve(), photoQueue = Promise.resolve(), noteQueue = Promise.resolve(), waiting = 0, changes = 0, undoLast = null, failure = null, profileProblem = null;
+  let queue = Promise.resolve(), photoQueue = Promise.resolve(), noteQueue = Promise.resolve(), waiting = 0, changes = 0, steps = finishedBefore.map(finishedStep), undoing = null, failure = null, profileProblem = null;
 
   const call = async (tool, input, cache = false) => (await mcp.callTool(SERVER, tool, input, { cache })).payload;
   const updatePage = (url, properties) => call("notion-update-page", { page_id: url, command: "update_properties", properties, allow_async: false });
   const sayUpdated = () => say("Updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + (profileProblem || ""));
   const say = (status) => { state.status = status; onChange(); };
-  const setUndo = (undo) => { undoLast = undo; state.canUndo = Boolean(undo); };
 
   // Reading
 
@@ -220,19 +221,22 @@ export function createStore(mcp, onChange) {
   // Saving
 
   // The first failure is kept until everything is saved, so a later success does not hide it.
-  // What was changed is kept apart from the status, because most changes can be seen on the page
+  // Each change is a step that Undo can take back. A step whose save fails is gone. One that could not be undone
+  // because Notion is away comes back, to try again
 
-  function save(message, write, putBack, failed = () => "Not saved, so it was put back. ") {
+  function save(change, write, putBack, failed = () => "Not saved, so it was put back. ") {
+    const isUndo = Boolean(undoing), step = undoing || { ...change, at: changes };
+    if (!isUndo) steps = [...steps, step].slice(-STEPS);
     waiting++;
     changes++;
-    Object.assign(state, { change: message, changedAt: Date.now() });
     say("Saving");
     queue = queue.then(async () => {
       try {
         await write();
       } catch (error) {
         putBack();
-        setUndo(null);
+        if (!isUndo) steps = steps.filter((other) => other !== step);
+        else if (REASONS[error.code] || isUsedUp(error)) steps = [...steps, step].sort((a, b) => a.at - b.at);
         failure ||= failed() + explain(error);
       }
       waiting--;
@@ -248,6 +252,27 @@ export function createStore(mcp, onChange) {
     });
   }
 
+  // Undo goes back one step at a time. Of finished tasks the list they were in is remembered too, for when the page is opened again
+
+  function finishedStep({ url, lane }, i) {
+    return {
+      message: "Done", lane, at: i - STEPS,
+      get task() { return state.tasks.find((task) => task.url === url && task.lane === "Done"); },
+      undo() { changeAll([[this.task, { lane, doneOn: null }]]); },
+    };
+  }
+
+  const nextUndo = () => steps.findLast((step) => step.task);
+  const finished = () => steps.filter(({ message, task, lane }) => message === "Done" && lane !== undefined && task?.url).map(({ task, lane }) => ({ url: task.url, lane }));
+
+  function undo() {
+    const step = nextUndo();
+    steps = steps.filter((other) => other !== step);
+    undoing = step;
+    step.undo();
+    undoing = null;
+  }
+
   const current = (task) => state.tasks.find((other) => other === task || (task.url && other.url === task.url));
 
   function apply(task, fields) {
@@ -258,14 +283,14 @@ export function createStore(mcp, onChange) {
     return { live, before };
   }
 
-  const change = (task, fields, message, undoable) => changeAll([[task, fields]], message, undoable);
+  const change = (task, fields, message) => changeAll([[task, fields]], message);
 
-  function changeAll(edits, message, undoable = true) {
+  function changeAll(edits, message, more = {}) {
     const done = edits.map(([task, fields]) => ({ ...apply(task, fields), fields })), unsaved = [...done];
-    setUndo(undoable ? () => changeAll(done.map(({ live, before }) => [live, before]), "Undone", false) : null);
+    const step = { message, task: edits[0][0], undo: () => changeAll(done.map(({ live, before }) => [live, before])), ...more };
     const write = async () => { for (const { live, fields } of done) { await updatePage(live.url, L.toProperties(fields)); unsaved.shift(); } };
     const saved = () => done.length - unsaved.length;
-    save(message, write, () => unsaved.forEach(({ live, before }) => apply(live, before)), () => (saved() ? "Saved on " + saved() + " of " + done.length + " tasks only. " : "Not saved, so it was put back. "));
+    save(step, write, () => unsaved.forEach(({ live, before }) => apply(live, before)), () => (saved() ? "Saved on " + saved() + " of " + done.length + " tasks only. " : "Not saved, so it was put back. "));
   }
 
   // Moving to a list may also give other tasks there a new order. They are saved, and undone, together
@@ -292,12 +317,11 @@ export function createStore(mcp, onChange) {
   function remove(task) {
     const live = current(task), putBack = () => { state.tasks.push(live); }, page = () => [live.url.split("/").pop()];
     drop(live);
-    setUndo(() => {
-      setUndo(null);
+    const undo = () => {
       putBack();
-      save("Undone", () => call("notion-restore-pages", { page_ids: page() }), () => drop(live));
-    });
-    save("Deleted", () => call("notion-delete-pages", { page_ids: page(), user_confirmed: true }), putBack);
+      save(null, () => call("notion-restore-pages", { page_ids: page() }), () => drop(live));
+    };
+    save({ message: "Deleted", task: live, undo }, () => call("notion-delete-pages", { page_ids: page(), user_confirmed: true }), putBack);
   }
 
   // Adding and tagging
@@ -354,8 +378,7 @@ export function createStore(mcp, onChange) {
       waiting: waitingFor, waitingSince: waitingFor && today(), order: L.orderFor(priority, state.tasks), source: link || "",
     };
     state.tasks.push(task);
-    setUndo(() => change(task, REMOVED, "Undone", false));
-    save("Added to " + (isWaiting ? "I am waiting on" : place), () => writeNew(task), () => drop(task));
+    save({ message: "Added to " + (isWaiting ? "I am waiting on" : place), task, undo: () => change(task, REMOVED) }, () => writeNew(task), () => drop(task));
     return true;
   }
 
@@ -411,17 +434,15 @@ export function createStore(mcp, onChange) {
   const show = (suggestion) => { state.suggestions = [suggestion, ...state.suggestions]; };
 
   function reopen(suggestion, undoTask) {
-    setUndo(null);
     show(suggestion);
-    save("Undone", async () => { await undoTask(); await setSuggestion(suggestion, "Pending"); }, () => hide(suggestion));
+    save(null, async () => { await undoTask(); await setSuggestion(suggestion, "Pending"); }, () => hide(suggestion));
   }
 
   function answer(yes) {
     const suggestion = state.suggestions[0];
     if (!yes) {
       hide(suggestion);
-      setUndo(() => reopen(suggestion, async () => {}));
-      return save("Dismissed", () => setSuggestion(suggestion, "Dismissed"), () => show(suggestion));
+      return save({ message: "Dismissed", task: suggestion, undo: () => reopen(suggestion, async () => {}) }, () => setSuggestion(suggestion, "Dismissed"), () => show(suggestion));
     }
     const fields = { ...suggestion.values, ...("lane" in suggestion.values ? L.moveTo(suggestion.values.lane, today()) : {}) };
     if (suggestion.about) return acceptChange(suggestion, fields);
@@ -433,8 +454,8 @@ export function createStore(mcp, onChange) {
     if (!task) return say("That task is no longer on the dashboard, so dismiss this suggestion.");
     hide(suggestion);
     const { live, before } = apply(task, fields);
-    setUndo(() => { apply(live, before); reopen(suggestion, () => updatePage(live.url, L.toProperties(before))); });
-    save(fields.lane === "Done" ? "Done" : "Updated", async () => { await updatePage(live.url, L.toProperties(fields)); await setSuggestion(suggestion, "Accepted"); }, () => { apply(live, before); show(suggestion); });
+    const undo = () => { apply(live, before); reopen(suggestion, () => updatePage(live.url, L.toProperties(before))); };
+    save({ message: fields.lane === "Done" ? "Done" : "Updated", task: live, undo }, async () => { await updatePage(live.url, L.toProperties(fields)); await setSuggestion(suggestion, "Accepted"); }, () => { apply(live, before); show(suggestion); });
   }
 
   function acceptNew(suggestion, fields) {
@@ -442,8 +463,8 @@ export function createStore(mcp, onChange) {
     const already = state.tasks.find((other) => other.key === suggestion.id);
     const task = already || { ...L.EMPTY_TASK, title: suggestion.title, priority: "P3", source: suggestion.source, order: L.orderFor(fields.priority, state.tasks), ...fields, key: suggestion.id };
     if (!already) state.tasks.push(task);
-    setUndo(() => { apply(task, REMOVED); reopen(suggestion, () => updatePage(task.url, L.toProperties({ ...REMOVED, key: "" }))); });
-    save("Added", async () => { if (!already) await writeNew(task); await setSuggestion(suggestion, "Accepted"); }, () => { if (!already) drop(task); show(suggestion); });
+    const undo = () => { apply(task, REMOVED); reopen(suggestion, () => updatePage(task.url, L.toProperties({ ...REMOVED, key: "" }))); };
+    save({ message: "Added", task, undo }, async () => { if (!already) await writeNew(task); await setSuggestion(suggestion, "Accepted"); }, () => { if (!already) drop(task); show(suggestion); });
   }
 
   // Notes live in the body of the task's Notion page. They are read each time a task opens, because they may have changed in Notion
@@ -479,15 +500,14 @@ export function createStore(mcp, onChange) {
   function saveNotes(task, text, message = "Note saved") {
     const before = state.notes.get(task.url);
     state.notes.set(task.url, { ...before, text });
-    setUndo(message === "Undone" ? null : () => saveNotes(task, before.text, "Undone"));
-    save(message, () => call("notion-update-page", { page_id: task.url, command: "replace_content", new_str: L.toMarkdown(text), allow_async: false }), () => state.notes.set(task.url, before));
+    save({ message, task, undo: () => saveNotes(task, before.text) }, () => call("notion-update-page", { page_id: task.url, command: "replace_content", new_str: L.toMarkdown(text), allow_async: false }), () => state.notes.set(task.url, before));
   }
 
   return {
     state, refresh, change, remove, add, rename, offerPeople, addPerson, removePerson, changePerson, answer, loadNotes, loadAllNotes, saveNotes, loadPhotos,
     idle: () => queue,
-    undo: () => undoLast(),
-    finish: (task) => change(task, L.moveTo("Done", today()), "Done"),
+    undo, nextUndo, finished,
+    finish: (task) => changeAll([[task, L.moveTo("Done", today())]], "Done", { lane: task.lane }),
     move,
     setWaiting: (task, waitingFor) => change(task, { waiting: waitingFor, waitingSince: waitingFor && today() }, "Updated"),
   };
