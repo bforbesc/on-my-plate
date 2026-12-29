@@ -246,6 +246,15 @@ export function createStore(mcp, onChange) {
     save(message, write, () => unsaved.forEach(({ live, before }) => apply(live, before)), () => (saved() ? "Saved on " + saved() + " of " + done.length + " tasks only. " : "Not saved, so it was put back. "));
   }
 
+  // Moving to a list may also give other tasks there a new order. They are saved, and undone, together
+
+  function move(task, lane, orders = []) {
+    const toLane = task.lane === lane ? {} : L.moveTo(lane, today()), toWaiting = lane || task.waiting === L.ON_THEM ? {} : { waiting: L.ON_THEM, waitingSince: today() };
+    const own = orders.find(([other]) => other === task)?.[1], fields = { ...toLane, ...toWaiting, ...own };
+    const edits = [[task, fields], ...orders.filter(([other]) => other !== task)].filter(([, changed]) => Object.keys(changed).length);
+    if (edits.length) changeAll(edits, lane ? "Moved to " + lane : "Moved to I am waiting on");
+  }
+
   async function writeNew(task) {
     const { url, doneOn, ...fields } = task;
     const filled = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null && value !== "" && value.length !== 0));
@@ -320,7 +329,7 @@ export function createStore(mcp, onChange) {
     const isWaiting = place === "waiting", waitingFor = isWaiting ? L.ON_THEM : tagged.people.length ? L.ON_ME : null;
     const task = {
       ...L.EMPTY_TASK, ...L.moveTo(isWaiting ? null : place, today()), title, priority, due, people: tagged.people,
-      waiting: waitingFor, waitingSince: waitingFor && today(), order: L.nextOrder(state.tasks), source: link || "",
+      waiting: waitingFor, waitingSince: waitingFor && today(), order: L.orderFor(priority, state.tasks), source: link || "",
     };
     state.tasks.push(task);
     setUndo(() => change(task, REMOVED, "Undone", false));
@@ -409,7 +418,7 @@ export function createStore(mcp, onChange) {
   function acceptNew(suggestion, fields) {
     hide(suggestion);
     const already = state.tasks.find((other) => other.key === suggestion.id);
-    const task = already || { ...L.EMPTY_TASK, title: suggestion.title, priority: "P3", source: suggestion.source, order: L.nextOrder(state.tasks), ...fields, key: suggestion.id };
+    const task = already || { ...L.EMPTY_TASK, title: suggestion.title, priority: "P3", source: suggestion.source, order: L.orderFor(fields.priority, state.tasks), ...fields, key: suggestion.id };
     if (!already) state.tasks.push(task);
     setUndo(() => { apply(task, REMOVED); reopen(suggestion, () => updatePage(task.url, L.toProperties({ ...REMOVED, key: "" }))); });
     save("Added", async () => { if (!already) await writeNew(task); await setSuggestion(suggestion, "Accepted"); }, () => { if (!already) drop(task); show(suggestion); });
@@ -457,7 +466,7 @@ export function createStore(mcp, onChange) {
     idle: () => queue,
     undo: () => undoLast(),
     finish: (task) => change(task, L.moveTo("Done", today()), "Done"),
-    move: (task, lane, order) => change(task, { ...(task.lane === lane ? {} : L.moveTo(lane, today())), ...(lane || task.waiting === L.ON_THEM ? {} : { waiting: L.ON_THEM, waitingSince: today() }), ...(order === undefined ? {} : { order }) }, lane ? "Moved to " + lane : "Moved to I am waiting on"),
+    move,
     setWaiting: (task, waitingFor) => change(task, { waiting: waitingFor, waitingSince: waitingFor && today() }, "Updated"),
   };
 }

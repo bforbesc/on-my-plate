@@ -185,12 +185,12 @@ export function offerPeople(typed, users) {
 
 export const NAMED = "name:";
 export const peopleOf = (task) => [...task.people, ...task.other.split(",").map((name) => name.trim()).filter(Boolean).map((name) => NAMED + name)];
-export const byUrgency = (a, b) => (a.priority || "P4").localeCompare(b.priority || "P4") || a.order - b.order;
-export const inLane = (tasks, lane) => tasks.filter((task) => task.lane === lane).sort(byUrgency);
-export const unplaced = (tasks) => tasks.filter((task) => !task.lane && task.waiting !== ON_THEM).sort(byUrgency);
+const byOrder = (a, b) => a.order - b.order;
+export const inLane = (tasks, lane) => tasks.filter((task) => task.lane === lane).sort(byOrder);
+export const unplaced = (tasks) => tasks.filter((task) => !task.lane && task.waiting !== ON_THEM).sort(byOrder);
 
 export function groupTasks(tasks) {
-  const sorted = [...tasks].sort(byUrgency), blocks = [], groups = new Map();
+  const sorted = [...tasks].sort(byOrder), blocks = [], groups = new Map();
   for (const task of sorted) {
     const person = peopleOf(task)[0] || null;
     const mates = person ? sorted.filter((other) => peopleOf(other)[0] === person) : [];
@@ -211,7 +211,7 @@ export function waitingOnMe(tasks) {
 }
 
 export function iWaitOn(tasks) {
-  const waiting = tasks.filter((task) => task.waiting === ON_THEM && !task.lane).sort(byUrgency);
+  const waiting = tasks.filter((task) => task.waiting === ON_THEM && !task.lane).sort(byOrder);
   return [...new Set(waiting.map((task) => peopleOf(task)[0] || null))].map((person) => {
     const theirs = waiting.filter((task) => (peopleOf(task)[0] || null) === person);
     return { person, tasks: theirs, since: oldest(theirs) };
@@ -225,14 +225,39 @@ export function moveTo(lane, today) {
   return { lane, todaySince: lane === "Today" ? today : null, doneOn: null };
 }
 
-export const nextOrder = (tasks) => Math.max(0, ...tasks.map((task) => task.order)) + 1;
+// A new task goes to the bottom, and one that must happen today to the top. From there the order is made by hand
 
-export function orderBefore(laneTasks, target, dragged) {
-  const others = laneTasks.filter((task) => task !== dragged);
-  if (!target || target.priority !== dragged.priority) return nextOrder(laneTasks);
-  const peers = others.filter((task) => task.priority === target.priority).sort(byUrgency);
-  const before = peers[peers.indexOf(target) - 1];
-  return before ? (before.order + target.order) / 2 : target.order - 1;
+export function orderFor(priority, tasks) {
+  const orders = tasks.map((task) => task.order);
+  return priority === "P1" ? Math.min(1, ...orders) - 1 : Math.max(0, ...orders) + 1;
+}
+
+// Which tasks get a new order when one is dropped above or below another. Tasks shown under one person move together.
+// Mostly that is only what was dragged. When there is no room between its neighbours, the whole list is numbered again
+
+export function reorder(tasks, lane, dragged, target, isBelow) {
+  const show = (all) => (lane ? groupTasks(inLane(all, lane)) : iWaitOn(all)).map((block) => block.tasks);
+  const isHere = show(tasks).some((block) => block.includes(dragged));
+  const blocks = show(isHere ? tasks : tasks.filter((task) => task !== dragged));
+  const home = blocks.find((block) => block.includes(dragged)), goal = blocks.find((block) => block.includes(target));
+  if (!goal) return [[dragged, { order: orderFor(null, tasks) }]];
+
+  const joins = goal === home || (goal.length > 1 && peopleOf(goal[0])[0] === peopleOf(dragged)[0]);
+  const moving = joins || !home ? [isHere ? dragged : { ...dragged, lane, waiting: lane ? dragged.waiting : ON_THEM }] : home;
+  const rest = goal.filter((task) => !moving.includes(task)), place = rest.indexOf(target) + (isBelow ? 1 : 0);
+  const insert = joins ? place : place > rest.length / 2 ? rest.length : 0;
+  const filled = [...rest.slice(0, insert), ...moving, ...rest.slice(insert)];
+  const wanted = blocks.filter((block) => block !== home || block === goal).flatMap((block) => (block === goal ? filled : block));
+
+  const first = wanted.indexOf(moving[0]), before = wanted[first - 1], after = wanted[first + moving.length];
+  const start = before ? before.order : after ? after.order - moving.length - 1 : 0, step = after ? (after.order - start) / (moving.length + 1) : 1;
+  const spaced = new Map(moving.map((task, i) => [task, start + step * (i + 1)])), numbered = new Map(wanted.map((task, i) => [task, i + 1]));
+  const isShownAs = (orders) => {
+    const copies = new Map(wanted.map((task) => [{ ...task, order: orders.get(task) ?? task.order }, task]));
+    return show([...copies.keys()]).flat().every((copy, i) => copies.get(copy) === wanted[i]);
+  };
+  const orders = step > 0 && isShownAs(spaced) ? spaced : numbered;
+  return [...orders].map(([task, order]) => [isHere || task !== moving[0] ? task : dragged, { order }]).filter(([task, { order }]) => task.order !== order);
 }
 
 export const safeLink = (url) => (/^https:\/\//.test(url || "") ? url : null);

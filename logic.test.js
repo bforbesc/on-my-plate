@@ -53,14 +53,14 @@ test("a mention finds one person or says who it could be", () => {
   assert.deepEqual(L.matchPeople("zoe", users), []);
 });
 
-test("two tasks for one person form a group at the most urgent position", () => {
+test("two tasks for one person form a group where the first of them is", () => {
   const blocks = L.groupTasks([
     task({ title: "solo", priority: "P2", order: 1 }),
     task({ title: "low", priority: "P3", order: 2, people: ["ana"] }),
     task({ title: "urgent", priority: "P1", order: 3, people: ["ana", "rui"] }),
     task({ title: "one", priority: "P3", order: 4, people: ["rui"] }),
   ]);
-  assert.deepEqual(blocks.map((b) => [b.person, b.tasks.map((t) => t.title)]), [["ana", ["urgent", "low"]], [null, ["solo"]], [null, ["one"]]]);
+  assert.deepEqual(blocks.map((b) => [b.person, b.tasks.map((t) => t.title)]), [[null, ["solo"]], ["ana", ["low", "urgent"]], [null, ["one"]]]);
 });
 
 test("someone without a Notion account still counts as a person", () => {
@@ -106,11 +106,58 @@ test("a task can be moved to four lists, and Ongoing has no dates of its own", (
   assert.deepEqual(L.moveTo("Ongoing", TODAY), { lane: "Ongoing", todaySince: null, doneOn: null });
 });
 
-test("dropping before a task takes the midpoint, within the same priority", () => {
-  const list = [task({ title: "a", order: 1 }), task({ title: "b", order: 2 }), task({ title: "c", order: 3 })];
-  assert.equal(L.orderBefore(list, list[1], list[2]), 1.5);
-  assert.equal(L.orderBefore(list, list[0], list[2]), 0);
-  assert.equal(L.orderBefore(list, null, list[0]), 4);
+// Drags a task and gives back the titles as the list then shows them, and how many tasks had to be saved
+
+function drag(tasks, lane, title, onto, isBelow = false) {
+  const named = (name) => tasks.find((other) => other.title === name);
+  const edits = L.reorder(tasks, lane, named(title), named(onto), isBelow);
+  const after = tasks.map((other) => ({ ...other, ...(other === named(title) ? { lane } : {}), ...edits.find(([edited]) => edited === other)?.[1] }));
+  const blocks = lane ? L.groupTasks(L.inLane(after, lane)) : L.iWaitOn(after);
+  return [blocks.flatMap((block) => block.tasks.map((other) => other.title)).join(" "), edits.length];
+}
+const next = (title, order, more = {}) => task({ title, order, lane: "Next", ...more });
+
+test("a dragged task lands above or below the task it is dropped on, saving only itself", () => {
+  const list = [next("a", 1), next("b", 2), next("c", 3)];
+  assert.deepEqual(drag(list, "Next", "c", "b"), ["a c b", 1]);
+  assert.deepEqual(drag(list, "Next", "c", "a"), ["c a b", 1]);
+  assert.deepEqual(drag(list, "Next", "a", "b", true), ["b a c", 1]);
+  assert.deepEqual(drag(list, "Next", "a", "c", true), ["b c a", 1]);
+  assert.deepEqual(drag([...list, task({ title: "d", order: 9, lane: "Later" })], "Next", "d", "b"), ["a d b c", 1]);
+});
+
+test("priority does not get in the way of the order made by hand", () => {
+  const list = [next("must", 1, { priority: "P1" }), next("b", 2, { priority: "P2" }), next("c", 3, { priority: "P3" })];
+  assert.deepEqual(drag(list, "Next", "c", "must"), ["c must b", 1]);
+});
+
+test("tasks without an order of their own, as when added in Notion, can be dragged too", () => {
+  const list = [next("a", 0), next("b", 0), next("c", 0)];
+  assert.equal(drag(list, "Next", "c", "b")[0], "a c b");
+  assert.equal(drag(list, "Next", "a", "c", true)[0], "b c a");
+});
+
+test("tasks shown together under one person move together, and can be ordered among themselves", () => {
+  const ana = { people: ["ana"] };
+  const list = [next("a1", 1, ana), next("x", 2), next("y", 3), next("a2", 9, ana)];
+  assert.equal(drag(list, "Next", "a1", "y", true)[0], "x y a1 a2");
+  assert.equal(drag(list, "Next", "a1", "a2", true)[0], "a2 a1 x y");
+  assert.equal(drag(list, "Next", "y", "a1", false)[0], "y a1 a2 x");
+  assert.equal(drag(list, "Next", "y", "a2", true)[0], "a1 a2 y x");
+});
+
+test("the list I am waiting on can be ordered too", () => {
+  const them = (title, order, person) => task({ title, order, lane: null, waiting: L.ON_THEM, people: [person] });
+  const list = [them("m1", 1, "marta"), them("m2", 2, "marta"), them("n", 3, "nuno")];
+  assert.equal(drag(list, null, "m2", "m1")[0], "m2 m1 n");
+  assert.equal(drag(list, null, "n", "m1")[0], "n m1 m2");
+});
+
+test("a new task goes to the bottom, one that must happen today to the top", () => {
+  const list = [next("a", 4), next("b", 7)];
+  assert.equal(L.orderFor("P3", list), 8);
+  assert.ok(L.orderFor("P1", list) < 4);
+  assert.equal(L.orderFor("P3", []), 1);
 });
 
 test("a suggestion is read, and only known fields may be written", () => {

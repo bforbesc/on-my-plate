@@ -8,7 +8,7 @@
 
 ## What it does
 
-- **Shows what matters now.** Tasks sit in Today, Next, Later and Ongoing. Drag them between lists, or tick them off.
+- **Shows what matters now.** Tasks sit in Today, Next, Later and Ongoing. Drag the dots to reorder them or change lists, or tick them off.
 - **Remembers who owes what.** One list shows what you are waiting on from others. Another shows who is waiting on you.
 - **Finds tasks you missed.** Press the envelope and Claude reads your recent Slack and Gmail messages, then suggests tasks. Nothing is added until you say yes.
 - **Keeps things together.** Notes, links and Google files show under each task.

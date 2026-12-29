@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createStore } from "./page/store.js";
 import { fakeNotion } from "./fake-notion.js";
 import { PHOTOS } from "./page/config.js";
-import { localDate } from "./page/logic.js";
+import { inLane, localDate, reorder } from "./page/logic.js";
 
 async function open() {
   const notion = fakeNotion();
@@ -659,4 +659,27 @@ test("when notes cannot be read, it says so once and stops", async () => {
   await store.loadAllNotes();
   assert.equal(notion.calls.length, before + 1);
   assert.match(store.state.status, /^Could not read the notes\./);
+});
+
+test("reordering tasks that had no order saves them together, and one Undo puts them all back", async () => {
+  const { notion, store, find, row } = await open();
+  for (const title of ["Pick a review date", "Budget request", "Update the course notes"]) Object.assign(row(title), { Lane: "Next", Order: undefined });
+  await store.refresh();
+  const shown = () => inLane(store.state.tasks, "Next").map((task) => task.title);
+  const before = shown(), last = find(before[2]);
+  store.move(last, "Next", reorder(store.state.tasks, "Next", last, find(before[1]), false));
+  await store.idle();
+  assert.deepEqual(shown(), [before[0], before[2], before[1]]);
+  assert.equal(notion.rows.filter((saved) => saved.Lane === "Next" && saved.Order).length, 3);
+  store.undo();
+  await store.idle();
+  assert.deepEqual(shown(), before);
+});
+
+test("dropping a task where it already is saves nothing", async () => {
+  const { notion, store, find } = await open();
+  const calls = notion.calls.length;
+  store.move(find("Budget request"), "Next", []);
+  await store.idle();
+  assert.equal(notion.calls.length, calls);
 });

@@ -70,7 +70,13 @@ h2 { font-size: 19px; line-height: 30px; letter-spacing: -.02em; }
 button.face:hover { box-shadow: 0 0 0 2px var(--ground), 0 0 0 3px var(--ink); }
 button.face:focus-visible { border-radius: 50%; }
 .task { cursor: grab; }
-.task.before { box-shadow: 0 -8px 0 -6px var(--ink); }
+.task.above { box-shadow: 0 -8px 0 -6px var(--ink); }
+.task.below { box-shadow: 0 8px 0 -6px var(--ink); }
+.grip { position: absolute; top: -10px; left: -28px; width: 22px; height: 44px; display: grid; place-items: center; opacity: 0; }
+.grip svg { stroke-width: 3.5; }
+.grip:hover svg { stroke: var(--ink); }
+.task:hover .grip { opacity: 1; }
+@media (hover: none) { .grip { display: none; } }
 .row { position: relative; display: flex; align-items: flex-start; gap: 6px; }
 .delete { position: absolute; top: -10px; right: -30px; width: 30px; height: 44px; text-align: center; font-size: 20px; line-height: 1; color: var(--soft); opacity: 0; }
 .delete:hover { color: var(--must); }

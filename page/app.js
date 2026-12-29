@@ -16,6 +16,7 @@ const ICONS = {
   "I am waiting on": "M6 3h12M6 21h12M7.5 3v4.5L12 12l4.5-4.5V3M7.5 21v-4.5L12 12l4.5 4.5V21", // Hourglass
   "Waiting on me": "M8 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0M4 21a8 8 0 0 1 16 0", // Person
   "No list yet": "M3 13h5l2 3h4l2-3h5M6 5h12l3 8v6H3v-6z", // Tray
+  Drag: "M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01", // Six dots
   Search: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0M16 16l5 5", // Magnifier
   Check: "M3 5.5h18v13H3zM3.5 6.5L12 13l8.5-6.5", // Envelope
   Refresh: "M19.9 11a8 8 0 1 0-2.2 6.7M20 5v6h-6", // Turning arrow
@@ -117,7 +118,7 @@ const matchesSearch = (task) => [task.title, ...L.peopleOf(task).map(fullName)].
 
 // One task
 
-function card(task, { grouped = false, lane = null } = {}) {
+function card(task, { grouped = false } = {}) {
   const isOpen = isOpened(task), must = task.priority === "P1";
   const faces = L.peopleOf(task).slice(grouped ? 1 : 0).map((person) => face(person, task.url));
   const waitingNote = task.waiting === L.ON_THEM && task.lane ? "Waiting for a reply" : "";
@@ -126,11 +127,9 @@ function card(task, { grouped = false, lane = null } = {}) {
     className: "task" + (must ? " must" : "") + (isFaded(task) ? " faded" : ""), draggable: !isOpen,
     ondragstart: (event) => { dragged = task; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", task.title); },
     ondragend: () => { dragged = null; pressing = false; draw(); },
-    ondragover: () => { if (lane && dragged !== task) node.classList.add("before"); },
-    ondragleave: () => node.classList.remove("before"),
-    ondrop: (event) => { if (lane) { event.stopPropagation(); event.preventDefault(); dropOn(lane, task); } },
   },
   el("div", { className: "row" },
+    isOpen ? null : el("span", { className: "grip", title: "Drag to reorder" }, lineIcon("Drag")),
     button("", () => { if (isOpen) view.open = null; store.finish(task); }, { className: "tick", "aria-label": "Mark done: " + task.title + (must ? ", must happen today" : "") }),
     isOpen ? el("div", { className: "title" }, titleField(task), note ? el("small", {}, note) : null)
       : button([task.title || "Untitled", note ? el("small", {}, note) : null], () => openTask(task), { className: "title", "aria-expanded": "false" }),
@@ -140,6 +139,7 @@ function card(task, { grouped = false, lane = null } = {}) {
   isOpen ? null : underTask(task),
   fileChips([task.source], () => store.change(task, { source: "" }, "Link removed"), task.title),
   isOpen ? details(task) : noteFiles(task));
+  node.task = task;
   return node;
 }
 
@@ -203,13 +203,17 @@ function closeTask() {
   draw();
 }
 
-function dropOn(lane, target = null) {
-  const task = dragged;
+// The tasks may have been read again during the drag, so both are looked up by their page
+
+function dropOn(lane, onto, isBelow) {
+  const latest = (old) => old && store.state.tasks.find((task) => task === old || (task.url && task.url === old.url));
+  const task = latest(dragged), target = latest(onto);
   dragged = null;
   pressing = false;
   const isThere = task && task.lane === lane && (lane || task.waiting === L.ON_THEM);
   if (!task || task === target || (!target && isThere)) return draw();
-  store.move(task, lane, L.orderBefore(L.inLane(store.state.tasks, lane), target, task));
+  store.move(task, lane, L.reorder(store.state.tasks, lane, task, target, isBelow));
+  draw();
 }
 
 function details(task) {
@@ -217,7 +221,7 @@ function details(task) {
   const moves = L.LANES.map((lane) => toggleButton(lane, task.lane === lane, () => { if (task.lane !== lane) store.move(task, lane); }));
   if (task.waiting === L.ON_THEM) moves.push(toggleButton("Just waiting", !task.lane, () => { if (task.lane) store.move(task, null); }));
   const must = task.priority === "P1";
-  moves.push(toggleButton("Must happen today", must, () => store.change(task, { priority: must ? "P2" : "P1" }, must ? "No longer a must" : "Marked as a must"), "urgent"));
+  moves.push(toggleButton("Must happen today", must, () => store.change(task, must ? { priority: "P2" } : { priority: "P1", order: L.orderFor("P1", store.state.tasks) }, must ? "No longer a must" : "Marked as a must"), "urgent"));
 
   const waiting = el("select", { id: "waiting", onchange: (event) => store.setWaiting(task, event.target.value || null) },
     [["", "Nobody is waiting"], [L.ON_ME, "They wait on me"], [L.ON_THEM, "I wait on them"]].map(([value, label]) => el("option", { value, ...(value === (task.waiting || "") ? { selected: "" } : {}) }, label)));
@@ -278,7 +282,7 @@ function addLine(place, label) {
 const block = ({ person, tasks }, lane) => el("div", { className: "block" + (person ? " grouped" : "") },
   person ? el("div", { className: "group" + (view.person && view.person !== person ? " faded" : "") }, face(person, lane), el("b", {}, shortName(person)), el("span", {}, plural(tasks.length))) : null,
   person ? swapField(lane, person, tasks) : null,
-  tasks.map((task) => card(task, { grouped: Boolean(person), lane })));
+  tasks.map((task) => card(task, { grouped: Boolean(person) })));
 
 const heading = (name, count) => el("div", { className: "heading" }, el("h2", {}, lineIcon(name), name), el("span", {}, String(count)));
 
@@ -288,7 +292,26 @@ function foldingList(name, count, props, ...content) {
   return el("section", { "aria-label": name, ...props }, el("div", { className: "heading" }, el("h2", {}, toggle)), ...(isClosed ? [] : content));
 }
 
-const dropZone = (lane) => ({ ondragover: (event) => event.preventDefault(), ondrop: (event) => { event.preventDefault(); dropOn(lane); } });
+// Anywhere in a list counts: the nearest task shows a line above or below it, and that is where the dragged one goes
+
+function nearestTask({ currentTarget, clientY }) {
+  const places = [...currentTarget.querySelectorAll(".task")].map((node) => {
+    const { top, bottom } = node.getBoundingClientRect();
+    return { node, distance: Math.max(top - clientY, clientY - bottom, 0), isBelow: clientY > (top + bottom) / 2 };
+  });
+  return places.sort((a, b) => a.distance - b.distance)[0] || {};
+}
+
+function markPlace({ node, isBelow } = {}) {
+  for (const marked of app.querySelectorAll(".above, .below")) marked.classList.remove("above", "below");
+  if (dragged && node && node.task !== dragged) node.classList.add(isBelow ? "below" : "above");
+}
+
+const dropZone = (lane) => ({
+  ondragover: (event) => { event.preventDefault(); markPlace(nearestTask(event)); },
+  ondragleave: (event) => { if (!event.currentTarget.contains(event.relatedTarget)) markPlace(); },
+  ondrop: (event) => { event.preventDefault(); const { node, isBelow } = nearestTask(event); dropOn(lane, node?.task, isBelow); },
+});
 
 function laneSection(lane, tasks) {
   const main = lane === "Today", mine = L.inLane(tasks, lane);
