@@ -1,0 +1,447 @@
+// Everything the page knows, and every call to Notion. Cards move at once; saves run one at a time.
+import * as L from "./logic.js";
+import * as C from "./config.js";
+
+const SERVER = "Notion";
+
+const REASONS = {
+  needs_reauth: "Reconnect Notion in Claude's settings, under Connectors.",
+  server_not_connected: "Notion isn't connected. Add it in Claude's settings, under Connectors.",
+  selection_required: "Choose which Notion connection this page should use.",
+  approval_required: "This page needs your permission to use Notion.",
+  consent_required: "This page needs your permission to use Notion.",
+  not_in_manifest: "This page isn't allowed to use Notion.",
+  blocked_by_policy: "Notion isn't available to this page.",
+  rate_limited: "Notion asked for a pause. Try again in a minute.",
+  server_unavailable: "Notion isn't answering.",
+};
+const ACCESS_LOST = ["needs_reauth", "server_not_connected", "selection_required", "approval_required", "consent_required", "not_in_manifest", "blocked_by_policy"];
+const isUsedUp = (error) => Boolean(error.message?.includes("usage_limit_reached"));
+export const explain = (error, server = SERVER) => (isUsedUp(error) ? server + "'s limit for your workspace is used up for now." : null) || REASONS[error.code]?.replaceAll(SERVER, server) || error.message;
+const today = () => L.localDate(new Date());
+
+export function createStore(mcp, onChange) {
+  const state = { tasks: [], suggestions: [], users: new Map(), profiles: new Map(), photos: new Map(), files: new Map(), notes: new Map(), status: "Reading from Notion", canUndo: false, loaded: false };
+  const soughtPhotos = new Set(), soughtAgain = new Set(), latestText = new Map();
+  let queue = Promise.resolve(), photoQueue = Promise.resolve(), waiting = 0, changes = 0, undoLast = null, failure = null, driveProblem = null, profileProblem = null;
+
+  const call = async (tool, input, cache = false) => (await mcp.callTool(SERVER, tool, input, { cache })).payload;
+  const updatePage = (url, properties) => call("notion-update-page", { page_id: url, command: "update_properties", properties, allow_async: false });
+  const say = (status) => { state.status = status; onChange(); };
+  const setUndo = (undo) => { undoLast = undo; state.canUndo = Boolean(undo); };
+
+  // Reading
+
+  // Always through a saved view: Notion limits "rows" queries for the whole workspace together, and this runs every minute
+
+  async function readView(view_url) {
+    const { results, has_more } = await call("notion-query-data-sources", { data: { mode: "view", view_url, page_size: 100 } }, { refresh: true });
+    if (has_more) throw new Error("There are more than 100 rows, and only the first 100 can be shown.");
+    return results;
+  }
+
+  function readSuggestion(row) {
+    try {
+      return L.fromSuggestion(row);
+    } catch (error) {
+      return { ...L.fromSuggestion({ ...row, "Proposed values": "" }), problem: error.message };
+    }
+  }
+
+  async function readAll() {
+    const startedAt = changes;
+    const [active, done, suggested] = [await readView(C.ACTIVE_TASKS), await readView(C.DONE_TASKS), await readView(C.PENDING_SUGGESTIONS)];
+    if (changes !== startedAt) return;
+    state.tasks = [...active, ...done].map(L.fromRow);
+    state.suggestions = suggested.map(readSuggestion).sort(L.bySuggestedUrgency);
+    state.loaded = true;
+    onChange();
+    nameFiles();
+    const people = new Set(state.tasks.flatMap((task) => task.people));
+    for (const id of people) {
+      if (state.users.has(id)) continue;
+      const { results } = await call("notion-get-users", { user_id: id }, { staleTime: 86400000, gcTime: 604800000 });
+      if (results[0]) state.users.set(id, results[0]);
+      onChange();
+    }
+    for (const id of people) {
+      if (state.profiles.has(id) || profileProblem) continue;
+      try {
+        state.profiles.set(id, await findProfile(id));
+      } catch (error) {
+        profileProblem = ". No links to profiles: " + explain(error);
+      }
+      onChange();
+    }
+  }
+
+  // Google files are named on the side, so a slow or refused Google Drive never holds up the tasks
+
+  async function nameFiles() {
+    const links = [...state.tasks.map((task) => task.source), ...[...state.notes.values()].flatMap((notes) => L.linksIn(notes.text))];
+    for (const { id } of links.map(L.googleFile).filter(Boolean)) {
+      if (state.files.has(id)) continue;
+      state.files.set(id, {});
+      state.files.set(id, driveProblem ? { problem: driveProblem } : await readFileName(id));
+      onChange();
+    }
+  }
+
+  async function readFileName(id) {
+    try {
+      const { payload } = await mcp.callTool("Google Drive", "get_file_metadata", { fileId: id, excludeContentSnippets: true }, { cache: { staleTime: 3600000, gcTime: 604800000 } });
+      return { name: payload.title };
+    } catch (error) {
+      const problem = explain(error, "Google Drive");
+      if (ACCESS_LOST.includes(error.code)) driveProblem = problem;
+      return { problem };
+    }
+  }
+
+  // Found by name, then checked by Notion account, because names repeat and may be written differently
+
+  async function findProfile(id) {
+    const user = state.users.get(id), lasting = soughtAgain.has(id) ? { refresh: true } : { staleTime: 86400000, gcTime: 604800000 };
+    if (!user) return null;
+    const { results } = await call("notion-search", { query: user.name, data_source_url: C.DIRECTORY, page_size: 5, max_highlight_length: 0 }, lasting);
+    for (const { url } of results) if (L.isPageOf(id, (await call("notion-fetch", { id: url }, lasting)).text)) return url.split("?")[0];
+    return null;
+  }
+
+  // Notion's answer is kept for a day, so whoever had no page or picture is asked about afresh
+
+  function seekAgain(id) {
+    soughtPhotos.delete(id);
+    if (state.profiles.get(id) !== null) return;
+    state.profiles.delete(id);
+    soughtAgain.add(id);
+  }
+
+  async function loadPhoto(name, file) {
+    const { content } = await mcp.callTool(SERVER, "notion-get-file-content", { file }, { cache: { staleTime: 604800000, gcTime: 604800000 } });
+    const image = content.find((block) => block.type === "image");
+    if (!image) throw new Error("Notion did not send an image.");
+    state.photos.set(name, "data:" + image.mimeType + ";base64," + image.data);
+    onChange();
+  }
+
+  // The photo page comes first, then the person's own page. Whoever has no picture is looked for again only when asked
+
+  function loadPhotos(again = false) {
+    photoQueue = photoQueue.then(() => findPhotos(again));
+    return photoQueue;
+  }
+
+  async function findPhotos(again) {
+    if (again) soughtPhotos.clear();
+    const tagged = [...new Set(state.tasks.flatMap((task) => task.people))].map((id) => state.users.get(id)).filter(Boolean);
+    const people = tagged.filter((user) => !state.photos.has(user.name) && !soughtPhotos.has(user.id));
+    if (!people.length) return;
+    const missing = [];
+    let problem = null;
+    try {
+      const saved = await savedPhotos();
+      for (const user of people) {
+        soughtPhotos.add(user.id);
+        try {
+          const file = saved.get(user.name.trim()) || (await pictureOnProfile(user));
+          if (file) await loadPhoto(user.name, file);
+        } catch (error) {
+          missing.push(user.name);
+          problem = error;
+          if (ACCESS_LOST.includes(error.code)) break;
+        }
+      }
+    } catch (error) {
+      say("Could not read the photo page. " + explain(error));
+    }
+    if (missing.length) say("No photo for " + missing.join(", ") + ". " + explain(problem));
+  }
+
+  const savedPhotos = async () => new Map(L.readPhotos((await call("notion-fetch", { id: C.PHOTOS }, { refresh: true })).text));
+
+  async function pictureOnProfile(user) {
+    const profile = state.profiles.get(user.id);
+    if (!profile) return null;
+    const { text } = await call("notion-fetch", { id: profile }, { refresh: true }), slackPicture = L.slackPictureOf(text);
+    return slackPicture ? savePhoto(user.name, slackPicture) : L.pictureOf(text, C.SPACE);
+  }
+
+  // A page like this one cannot show a picture from Slack, so Notion keeps a copy on the private photo page
+
+  async function savePhoto(name, picture) {
+    const { suggested_markdown: image } = await call("notion-create-attachment", { source_url: picture, filename: picture.split("/").pop() });
+    await call("notion-update-page", { page_id: C.PHOTOS, command: "insert_content", content: "## " + L.toMarkdown(name) + "\n\n" + image, allow_async: false });
+    return (await savedPhotos()).get(name.trim());
+  }
+
+  function readFailed(error) {
+    if (ACCESS_LOST.includes(error.code)) Object.assign(state, { tasks: [], suggestions: [], loaded: false });
+    say("Could not read from Notion. " + explain(error));
+  }
+
+  function refresh(again = false) {
+    queue = queue.then(async () => {
+      if (again) { profileProblem = null; [...state.profiles.keys()].forEach(seekAgain); }
+      if (waiting) return;
+      try {
+        await readAll();
+        if (!waiting) say("Updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + (profileProblem || ""));
+      } catch (error) {
+        readFailed(error);
+      }
+    });
+    return queue;
+  }
+
+  // Saving
+
+  // The first failure is kept until everything is saved, so a later success does not hide it
+
+  function save(message, write, putBack, failed = () => "Not saved, so it was put back. ") {
+    waiting++;
+    changes++;
+    say("Saving");
+    queue = queue.then(async () => {
+      try {
+        await write();
+      } catch (error) {
+        putBack();
+        setUndo(null);
+        failure ||= failed() + explain(error);
+      }
+      waiting--;
+      say(waiting ? "Saving" : failure || message);
+      if (waiting) return;
+      failure = null;
+      try {
+        await readAll();
+        loadPhotos();
+      } catch (error) {
+        readFailed(error);
+      }
+    });
+  }
+
+  const current = (task) => state.tasks.find((other) => other === task || (task.url && other.url === task.url));
+
+  function apply(task, fields) {
+    const live = current(task);
+    if (!live) { state.tasks.push(task); return apply(task, fields); }
+    const before = Object.fromEntries(Object.keys(fields).map((field) => [field, live[field]]));
+    Object.assign(live, fields);
+    return { live, before };
+  }
+
+  const change = (task, fields, message, undoable) => changeAll([[task, fields]], message, undoable);
+
+  function changeAll(edits, message, undoable = true) {
+    const done = edits.map(([task, fields]) => ({ ...apply(task, fields), fields })), unsaved = [...done];
+    setUndo(undoable ? () => changeAll(done.map(({ live, before }) => [live, before]), "Undone", false) : null);
+    const write = async () => { for (const { live, fields } of done) { await updatePage(live.url, L.toProperties(fields)); unsaved.shift(); } };
+    const saved = () => done.length - unsaved.length;
+    save(message, write, () => unsaved.forEach(({ live, before }) => apply(live, before)), () => (saved() ? "Saved on " + saved() + " of " + done.length + " tasks only. " : "Not saved, so it was put back. "));
+  }
+
+  async function writeNew(task) {
+    const { url, doneOn, ...fields } = task;
+    const filled = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null && value !== "" && value.length !== 0));
+    const { pages } = await call("notion-create-pages", { parent: { type: "data_source_id", data_source_id: C.TASKS }, pages: [{ properties: L.toProperties(filled) }], allow_async: false });
+    task.url = pages[0].url.split("?")[0];
+  }
+
+  const drop = (task) => { state.tasks = state.tasks.filter((other) => other !== current(task)); };
+  const REMOVED = { lane: "Done", doneOn: null, waiting: null };
+
+  // Deleting moves the task to Notion's Trash. It is only ever called by the person pressing the cross on that task
+
+  function remove(task) {
+    const live = current(task), putBack = () => { state.tasks.push(live); }, page = () => [live.url.split("/").pop()];
+    drop(live);
+    setUndo(() => {
+      setUndo(null);
+      putBack();
+      save("Undone", () => call("notion-restore-pages", { page_ids: page() }), () => drop(live));
+    });
+    save("Deleted", () => call("notion-delete-pages", { page_ids: page(), user_confirmed: true }), putBack);
+  }
+
+  // Adding and tagging
+
+  async function findPerson(mention) {
+    let found = L.matchPeople(mention, [...state.users.values()]);
+    if (!found.length) {
+      const { results } = await call("notion-get-users", { query: mention.split(".")[0], page_size: 100 });
+      found = L.matchPeople(mention, results.filter((user) => user.type === "person"));
+    }
+    if (found.length > 1) throw new Error("More than one person matches @" + mention + ". Use one of: " + found.map((user) => "@" + L.handle(user)).join(", "));
+    if (found.length) { state.users.set(found[0].id, found[0]); seekAgain(found[0].id); }
+    return found[0] || null;
+  }
+
+  // For the list that opens while typing @: people already on the dashboard first, then everyone else in Notion
+
+  async function offerPeople(typed) {
+    const known = [...state.users.values()];
+    let others = [];
+    try {
+      if (typed) others = (await call("notion-get-users", { query: typed.split(".")[0], page_size: 100 }, { staleTime: 3600000, gcTime: 86400000 })).results.filter((user) => user.type === "person" && !state.users.has(user.id));
+    } catch (error) {
+      say("Could not search for people. " + explain(error));
+    }
+    return L.offerPeople(typed, [...known, ...others]).slice(0, 6);
+  }
+
+  // An @word that is nobody in Notion, like a company, means nothing special and stays in the text
+
+  async function tag(text) {
+    const people = [], names = [];
+    for (const name of L.mentionsIn(text)) {
+      const user = await findPerson(name);
+      if (user) { people.push(user.id); names.push(name); }
+    }
+    return { people, text: L.withoutMentions(text, names) };
+  }
+
+  async function add(text, place) {
+    const { text: words, link } = L.takeLink(text);
+    let tagged;
+    try {
+      tagged = await tag(words);
+    } catch (error) {
+      say(explain(error));
+      return false;
+    }
+    const { title, priority, due } = L.parseNewTask(tagged.text, today());
+    if (!title) { say("Type what the task is, then tags like @name p2 fri."); return false; }
+    const isWaiting = place === "waiting", waitingFor = isWaiting ? L.ON_THEM : tagged.people.length ? L.ON_ME : null;
+    const task = {
+      ...L.EMPTY_TASK, ...L.moveTo(isWaiting ? null : place, today()), title, priority, due, people: tagged.people,
+      waiting: waitingFor, waitingSince: waitingFor && today(), order: L.nextOrder(state.tasks), source: link || "",
+    };
+    state.tasks.push(task);
+    setUndo(() => change(task, REMOVED, "Undone", false));
+    save("Added to " + (isWaiting ? "I am waiting on" : place), () => writeNew(task), () => drop(task));
+    return true;
+  }
+
+  const withPeople = (live, ids) => ({ people: [...new Set([...live.people, ...ids])] });
+
+  // Looking up a name takes a moment. If the task was deleted or its text edited again meanwhile, the older text is dropped
+
+  async function rename(task, typed) {
+    const mine = Symbol(), isLatest = () => current(task) && latestText.get(task.url) === mine;
+    latestText.set(task.url, mine);
+    const { text, link } = L.takeLink(typed);
+    const save = (words, more, message) => change(task, { ...(words ? { title: words } : {}), ...(link ? { source: link } : {}), ...more }, message);
+    if (!L.mentionsIn(text).length) return save(text, {}, link ? "Link saved" : "Renamed");
+    try {
+      const tagged = await tag(text);
+      if (!isLatest()) return;
+      if (tagged.people.length) save(tagged.text, withPeople(current(task), tagged.people), "Person added");
+      else save(text, {}, "Renamed");
+    } catch (error) {
+      if (isLatest()) save(text, {}, explain(error));
+    }
+  }
+
+  async function addPerson(task, mention) {
+    try {
+      const name = mention.replace(/^@/, ""), user = await findPerson(name), live = current(task);
+      if (!live) return;
+      change(task, user ? withPeople(live, [user.id]) : { other: [live.other, name].filter(Boolean).join(", ") }, "Person added");
+    } catch (error) {
+      say(explain(error));
+    }
+  }
+
+  const onlyPeople = (everyone) => ({ people: everyone.filter((id) => !id.startsWith(L.NAMED)), other: everyone.filter((id) => id.startsWith(L.NAMED)).map((id) => id.slice(L.NAMED.length)).join(", ") });
+  const removePerson = (task, person) => change(task, onlyPeople(L.peopleOf(task).filter((other) => other !== person)), "Person removed");
+
+  async function changePerson(tasks, from, mention) {
+    try {
+      const name = mention.replace(/^@/, ""), user = await findPerson(name), to = user ? user.id : L.NAMED + name;
+      const live = tasks.map(current).filter(Boolean);
+      if (to === from || !live.length) return;
+      const swapped = (task) => onlyPeople([...new Set(L.peopleOf(task).map((person) => (person === from ? to : person)))]);
+      changeAll(live.map((task) => [task, swapped(task)]), "Person changed" + (live.length > 1 ? " on " + live.length + " tasks" : ""));
+    } catch (error) {
+      say(explain(error));
+    }
+  }
+
+  // Suggestions
+
+  const setSuggestion = (suggestion, status) => updatePage(suggestion.url, { Status: status });
+  const hide = (suggestion) => { state.suggestions = state.suggestions.filter((other) => other.url !== suggestion.url); };
+  const show = (suggestion) => { state.suggestions = [suggestion, ...state.suggestions]; };
+
+  function reopen(suggestion, undoTask) {
+    setUndo(null);
+    show(suggestion);
+    save("Undone", async () => { await undoTask(); await setSuggestion(suggestion, "Pending"); }, () => hide(suggestion));
+  }
+
+  function answer(yes) {
+    const suggestion = state.suggestions[0];
+    if (!yes) {
+      hide(suggestion);
+      setUndo(() => reopen(suggestion, async () => {}));
+      return save("Dismissed", () => setSuggestion(suggestion, "Dismissed"), () => show(suggestion));
+    }
+    const fields = { ...suggestion.values, ...("lane" in suggestion.values ? L.moveTo(suggestion.values.lane, today()) : {}) };
+    if (suggestion.about) return acceptChange(suggestion, fields);
+    acceptNew(suggestion, fields);
+  }
+
+  function acceptChange(suggestion, fields) {
+    const task = state.tasks.find((other) => other.url === suggestion.about);
+    if (!task) return say("That task is no longer on the dashboard, so dismiss this suggestion.");
+    hide(suggestion);
+    const { live, before } = apply(task, fields);
+    setUndo(() => { apply(live, before); reopen(suggestion, () => updatePage(live.url, L.toProperties(before))); });
+    save("Updated", async () => { await updatePage(live.url, L.toProperties(fields)); await setSuggestion(suggestion, "Accepted"); }, () => { apply(live, before); show(suggestion); });
+  }
+
+  function acceptNew(suggestion, fields) {
+    hide(suggestion);
+    const already = state.tasks.find((other) => other.key === suggestion.id);
+    const task = already || { ...L.EMPTY_TASK, title: suggestion.title, priority: "P3", source: suggestion.source, order: L.nextOrder(state.tasks), ...fields, key: suggestion.id };
+    if (!already) state.tasks.push(task);
+    setUndo(() => { apply(task, REMOVED); reopen(suggestion, () => updatePage(task.url, L.toProperties({ ...REMOVED, key: "" }))); });
+    save("Added", async () => { if (!already) await writeNew(task); await setSuggestion(suggestion, "Accepted"); }, () => { if (!already) drop(task); show(suggestion); });
+  }
+
+  // Notes live in the body of the task's Notion page. They are read each time a task opens, because they may have changed in Notion
+
+  async function loadNotes(task) {
+    for (let seen = null; seen !== queue;) { seen = queue; await seen; } // Also waits for what was saved meanwhile
+    const startedAt = changes;
+    try {
+      const page = await call("notion-fetch", { id: task.url }, { refresh: true });
+      if (changes !== startedAt && state.notes.has(task.url)) return;
+      const notes = L.readNotes(page.text);
+      state.notes.set(task.url, page.truncated ? { ...notes, editable: false } : notes);
+      onChange();
+      nameFiles();
+    } catch (error) {
+      say("Could not read the notes. " + explain(error));
+    }
+  }
+
+  function saveNotes(task, text, message = "Note saved") {
+    const before = state.notes.get(task.url);
+    state.notes.set(task.url, { ...before, text });
+    setUndo(message === "Undone" ? null : () => saveNotes(task, before.text, "Undone"));
+    save(message, () => call("notion-update-page", { page_id: task.url, command: "replace_content", new_str: L.toMarkdown(text), allow_async: false }), () => state.notes.set(task.url, before));
+  }
+
+  return {
+    state, refresh, change, remove, add, rename, offerPeople, addPerson, removePerson, changePerson, answer, loadNotes, saveNotes, loadPhotos,
+    idle: () => queue,
+    undo: () => undoLast(),
+    finish: (task) => change(task, L.moveTo("Done", today()), "Done"),
+    move: (task, lane, order) => change(task, { ...(task.lane === lane ? {} : L.moveTo(lane, today())), ...(lane || task.waiting === L.ON_THEM ? {} : { waiting: L.ON_THEM, waitingSince: today() }), ...(order === undefined ? {} : { order }) }, lane ? "Moved to " + lane : "Moved to I am waiting on"),
+    setWaiting: (task, waitingFor) => change(task, { waiting: waitingFor, waitingSince: waitingFor && today() }, "Updated"),
+  };
+}

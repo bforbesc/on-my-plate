@@ -1,0 +1,5 @@
+.DS_Store
+node_modules/
+
+# Links to your own Notion pages. Copy page/config.example.js to make it
+page/config.js

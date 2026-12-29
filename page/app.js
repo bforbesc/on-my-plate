@@ -1,0 +1,434 @@
+// Draws the dashboard. Text from Notion is only ever set as text, never as HTML.
+import * as L from "./logic.js";
+import { createStore } from "./store.js";
+import { sweep } from "./sweep.js";
+import { startTagging, placeList } from "./tagging.js";
+
+const app = document.getElementById("app");
+const view = { open: null, justOpened: false, swap: null, person: null, search: "", drafts: {}, closed: readClosed(), step: null, checked: "" };
+const COLOURS = ["#ecdcb8", "#cbd8df", "#e6cdc3", "#d5dec6", "#d6d0e0"];
+const VERBS = { New: "Add", "Looks done": "Mark done", Changed: "Update", "Gone quiet": "Accept" };
+const SECTION_ICONS = {
+  Today: "M8 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4", // Sun
+  Next: "M4 12h16M14 6l6 6-6 6", // Arrow
+  Later: "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 7v5l3.5 2", // Clock
+  Ongoing: "M17 2l4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3", // Loop
+  "I am waiting on": "M6 3h12M6 21h12M7.5 3v4.5L12 12l4.5-4.5V3M7.5 21v-4.5L12 12l4.5 4.5V21", // Hourglass
+  "Waiting on me": "M8 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0M4 21a8 8 0 0 1 16 0", // Person
+  "No list yet": "M3 13h5l2 3h4l2-3h5M6 5h12l3 8v6H3v-6z", // Tray
+};
+let store = null, connectors = null, ask = null, dragged = null, pressing = false, pressedOutside = false, stale = false, drawing = false, composing = false;
+
+// Which lists are closed is remembered in this browser. Without that memory they simply start open.
+
+function readClosed() {
+  try { return JSON.parse(localStorage.getItem("closed-lists")) || []; } catch { return []; }
+}
+
+function toggleList(name) {
+  const isClosed = view.closed.includes(name);
+  view.closed = isClosed ? view.closed.filter((other) => other !== name) : [...view.closed, name];
+  if (!isClosed) view.person = null;
+  try { localStorage.setItem("closed-lists", JSON.stringify(view.closed)); } catch { /* not remembered */ }
+  draw();
+}
+
+const today = () => L.localDate(new Date());
+const plural = (n) => n + (n === 1 ? " task" : " tasks");
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(props)) {
+    if (value === undefined || value === null) continue;
+    if (name.startsWith("on") || name === "value" || name === "draggable") node[name] = value;
+    else node.setAttribute(name === "className" ? "class" : name, value);
+  }
+  node.append(...children.flat().filter((child) => child !== null && child !== undefined));
+  return node;
+}
+const button = (label, onclick, props = {}) => el("button", { type: "button", onclick, ...props }, label);
+const ICON = drawIcon();
+
+// A field remembers the value it was drawn with, so only what was typed in it is kept or saved, never an older text from Notion
+
+const remember = (field) => { field.dataset.drawn = field.value; return field; };
+const isEdited = (field) => field.value !== field.dataset.drawn;
+
+// People
+
+const fullName = (person) => (person.startsWith(L.NAMED) ? person.slice(L.NAMED.length) : store.state.users.get(person)?.name || "Loading name");
+
+function shortName(person) {
+  const first = fullName(person).split(" ")[0];
+  const everyone = new Set(store.state.tasks.flatMap(L.peopleOf));
+  const shared = [...everyone].filter((other) => fullName(other).split(" ")[0] === first).length > 1;
+  return person.startsWith(L.NAMED) || shared || !store.state.users.has(person) ? fullName(person) : first;
+}
+
+// Clicking a face opens a field to put someone else in that person's place, on the task or tasks the face stands for
+
+function startSwap(place, person) {
+  const shown = person.startsWith(L.NAMED) ? fullName(person) : fullName(person).split(" ")[0]; // So the list starts with everyone of that name
+  view.swap = { place, person, shown, justOpened: true };
+  view.drafts.swap = shown;
+  draw();
+}
+
+function swapField(place, person, tasks) {
+  if (view.swap?.place !== place || view.swap.person !== person) return null;
+  const close = () => { view.swap = null; draw(); };
+  const profile = L.safeLink(store.state.profiles.get(person));
+  const form = el("form", {
+    className: "swap",
+    onsubmit: (event) => { event.preventDefault(); const name = view.drafts.swap.trim(), isTyped = name && name !== view.swap.shown; close(); if (isTyped) store.changePerson(tasks, person, name); },
+    onkeydown: (event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } },
+  }, draftInput("swap", "Name", "Who instead of " + fullName(person)), profile ? el("a", { href: profile, target: "_blank", rel: "noopener" }, "Notion profile") : null);
+  form.addEventListener("focusout", (event) => { if (!drawing && !form.contains(event.relatedTarget)) close(); });
+  return form;
+}
+
+function face(person, place) {
+  const initials = fullName(person).split(" ").filter(Boolean).slice(0, 2).map((word) => word[0].toUpperCase()).join("");
+  const colour = COLOURS[[...person].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % COLOURS.length];
+  const photo = store.state.photos.get(fullName(person));
+  const inside = photo ? el("img", { src: photo, alt: "", draggable: false, decoding: "sync" }) : initials;
+  return button(inside, () => startSwap(place, person), { className: "face", style: "background:" + colour, title: fullName(person), "aria-label": "Change " + fullName(person) });
+}
+
+const isOpened = (task) => Boolean(task.url) && view.open === task.url;
+const isFaded = (task) => view.person && !L.peopleOf(task).includes(view.person);
+const matchesSearch = (task) => [task.title, ...L.peopleOf(task).map(fullName)].join(" ").toLowerCase().includes(view.search.toLowerCase());
+
+// One task
+
+function card(task, { grouped = false, lane = null } = {}) {
+  const isOpen = isOpened(task), must = task.priority === "P1";
+  const faces = L.peopleOf(task).slice(grouped ? 1 : 0).map((person) => face(person, task.url));
+  const waitingNote = task.waiting === L.ON_THEM && task.lane ? "Waiting for a reply" : "";
+  const note = [L.subtitle(task, today()), waitingNote].filter(Boolean).join(", ");
+  const node = el("article", {
+    className: "task" + (must ? " must" : "") + (isFaded(task) ? " faded" : ""), draggable: !isOpen,
+    ondragstart: (event) => { dragged = task; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", task.title); },
+    ondragend: () => { dragged = null; pressing = false; draw(); },
+    ondragover: () => { if (lane && dragged !== task) node.classList.add("before"); },
+    ondragleave: () => node.classList.remove("before"),
+    ondrop: (event) => { if (lane) { event.stopPropagation(); event.preventDefault(); dropOn(lane, task); } },
+  },
+  el("div", { className: "row" },
+    button("", () => { if (isOpen) view.open = null; store.finish(task); }, { className: "tick", "aria-label": "Mark done: " + task.title + (must ? ", must happen today" : "") }),
+    isOpen ? el("div", { className: "title" }, titleField(task), note ? el("small", {}, note) : null)
+      : button([task.title || "Untitled", note ? el("small", {}, note) : null], () => openTask(task), { className: "title", "aria-expanded": "false" }),
+    faces.length ? el("span", { className: "faces" }, faces) : null,
+    button("×", () => { if (isOpen) view.open = null; store.remove(task); }, { className: "delete", "aria-label": "Delete: " + task.title })),
+  L.peopleOf(task).map((person) => swapField(task.url, person, [task])),
+  fileChips([task.source], () => store.change(task, { source: "" }, "Link removed"), task.title),
+  isOpen ? details(task) : null);
+  return node;
+}
+
+// Google files show as their own name, like in Google Docs, with a cross to take the link off. The file itself is never touched
+
+function fileChips(links, remove, title = "") {
+  const chips = [...new Set(links)].filter(L.googleFile).map((link) => {
+    const { id, kind } = L.googleFile(link), { name, problem } = store.state.files.get(id) || {};
+    const label = name && name !== title ? name : "Google " + kind;
+    const open = el("a", { href: link, target: "_blank", rel: "noopener", draggable: false, title: problem || name, "aria-label": "Open " + (name || "Google " + kind) }, el("i", { className: kind.toLowerCase() }), el("span", {}, label));
+    return el("span", { className: "file" }, open, remove ? button("×", () => remove(link), { "aria-label": "Remove the link to " + (name || "this Google " + kind) }) : null);
+  });
+  return chips.length ? el("div", { className: "files" }, chips) : null;
+}
+
+function noteFiles(task) {
+  const notes = store.state.notes.get(task.url);
+  const remove = (link) => store.saveNotes(task, L.withoutLink(store.state.notes.get(task.url).text, link), "Link removed");
+  return notes ? fileChips(L.linksIn(notes.text), notes.editable ? remove : null) : null;
+}
+
+function titleField(task) {
+  const save = (event) => {
+    const text = event.target.value.replace(/\s+/g, " ").trim();
+    if (!drawing && isEdited(event.target) && text && text !== task.title) store.rename(task, text);
+  };
+  const nextOnEnter = (event) => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    closeTask();
+    document.getElementById("draft-" + (task.lane || "waiting"))?.focus();
+  };
+  return remember(el("textarea", { id: "title", "data-people": "mention", "aria-label": "Task", rows: "1", value: task.title, onblur: save, onkeydown: nextOnEnter }));
+}
+
+function openTask(task) {
+  if (!task.url) return; // Still being added to Notion
+  view.open = task.url;
+  view.justOpened = true;
+  view.drafts.person = "";
+  draw();
+  store.loadNotes(task);
+}
+
+// Leaving the field first saves what was typed in it
+
+function closeTask() {
+  if (!view.open) return;
+  if (document.activeElement.closest(".task")) document.activeElement.blur();
+  view.open = null;
+  draw();
+}
+
+function dropOn(lane, target = null) {
+  const task = dragged;
+  dragged = null;
+  pressing = false;
+  const isThere = task && task.lane === lane && (lane || task.waiting === L.ON_THEM);
+  if (!task || task === target || (!target && isThere)) return draw();
+  store.move(task, lane, L.orderBefore(L.inLane(store.state.tasks, lane), target, task));
+}
+
+function details(task) {
+  const toggleButton = (label, on, onclick, className) => button(label, onclick, { "aria-pressed": String(on), className });
+  const moves = L.LANES.map((lane) => toggleButton(lane, task.lane === lane, () => { if (task.lane !== lane) store.move(task, lane); }));
+  if (task.waiting === L.ON_THEM) moves.push(toggleButton("Just waiting", !task.lane, () => { if (task.lane) store.move(task, null); }));
+  const must = task.priority === "P1";
+  moves.push(toggleButton("Must happen today", must, () => store.change(task, { priority: must ? "P2" : "P1" }, must ? "No longer a must" : "Marked as a must"), "urgent"));
+
+  const waiting = el("select", { id: "waiting", onchange: (event) => store.setWaiting(task, event.target.value || null) },
+    [["", "Nobody is waiting"], [L.ON_ME, "They wait on me"], [L.ON_THEM, "I wait on them"]].map(([value, label]) => el("option", { value, ...(value === (task.waiting || "") ? { selected: "" } : {}) }, label)));
+  const due = dueField(task);
+  const people = L.peopleOf(task).map((person) => el("span", { className: "person-tag" }, button(fullName(person), () => startSwap(task.url, person), { "aria-label": "Change " + fullName(person) }), button("×", () => store.removePerson(task, person), { "aria-label": "Remove " + fullName(person) })));
+  const addPerson = el("form", { onsubmit: (event) => { event.preventDefault(); const name = (view.drafts.person || "").trim(); if (name) { view.drafts.person = ""; draw(); store.addPerson(task, name); } } }, draftInput("person", "Add a person"));
+  const source = L.googleFile(task.source) ? null : L.safeLink(task.source), page = L.safeLink(task.url);
+  const link = (href, label) => (href ? el("a", { href, target: "_blank", rel: "noopener" }, label) : null);
+
+  return el("div", { className: "details" },
+    el("div", { className: "moves", role: "group", "aria-label": "Move or mark" }, moves),
+    el("div", { className: "fields" }, waiting, el("label", {}, "Due", due)),
+    el("div", { className: "fields" }, people, addPerson), notesBox(task), noteFiles(task),
+    el("div", { className: "links" }, link(source, "Open source"), link(page, "Open in Notion")));
+}
+
+// Saved on leaving the field, because each digit typed is already a date. Nothing is redrawn until then
+
+function dueField(task) {
+  const save = ({ target }) => {
+    const day = target.value, isWhole = !target.validity.badInput && (!day || day >= "2000");
+    if (!drawing && isEdited(target) && isWhole) { remember(target); store.change(task, { due: day || null }, "Due date saved"); }
+    if (stale) draw();
+  };
+  return remember(el("input", { id: "due", type: "date", value: (task.due || "").slice(0, 10), onblur: save, onkeydown: (event) => { if (event.key === "Enter") event.target.blur(); } }));
+}
+
+function notesBox(task) {
+  const notes = store.state.notes.get(task.url);
+  if (!notes) return el("p", {}, "Loading notes");
+  if (!notes.editable) return el("p", {}, notes.text + "\n\nThis note has formatting, so edit it in Notion.");
+  return remember(el("textarea", { id: "notes", "aria-label": "Notes", rows: "4", placeholder: "Write a note", value: notes.text, onblur: (event) => { if (!drawing && isEdited(event.target)) store.saveNotes(task, event.target.value); } }));
+}
+
+// Lists
+
+function sectionIcon(name) {
+  const shape = (tag, attributes) => { const node = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value); return node; };
+  const icon = shape("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+  icon.append(shape("path", { d: SECTION_ICONS[name] }));
+  return icon;
+}
+
+const draftInput = (key, placeholder, label = placeholder) => el("input", { id: "draft-" + key, "data-people": ["person", "swap"].includes(key) ? "whole" : "mention", "aria-label": label, placeholder, autocomplete: "off", value: view.drafts[key] || "", oninput: (event) => { view.drafts[key] = event.target.value; } });
+
+function addLine(place, label) {
+  return el("form", { className: "add", onsubmit: async (event) => {
+    event.preventDefault();
+    const text = view.drafts[place] || "";
+    if (!text.trim()) return;
+    view.drafts[place] = "";
+    draw();
+    if (!(await store.add(text, place))) view.drafts[place] = (text + " " + view.drafts[place]).trim();
+    draw();
+  } }, draftInput(place, "New task, @name to tag", "New task in " + label));
+}
+
+const block = ({ person, tasks }, lane) => el("div", { className: "block" + (person ? " grouped" : "") },
+  person ? el("div", { className: "group" + (view.person && view.person !== person ? " faded" : "") }, face(person, lane), el("b", {}, shortName(person)), el("span", {}, plural(tasks.length))) : null,
+  person ? swapField(lane, person, tasks) : null,
+  tasks.map((task) => card(task, { grouped: Boolean(person), lane })));
+
+const heading = (name, count) => el("div", { className: "heading" }, el("h2", {}, sectionIcon(name), name), el("span", {}, String(count)));
+
+function foldingList(name, count, props, ...content) {
+  const isClosed = view.closed.includes(name);
+  const toggle = button([sectionIcon(name), name, el("span", {}, String(count))], () => toggleList(name), { id: "toggle-" + name.replaceAll(" ", "-"), className: "fold", "aria-expanded": String(!isClosed) });
+  return el("section", { "aria-label": name, ...props }, el("div", { className: "heading" }, el("h2", {}, toggle)), ...(isClosed ? [] : content));
+}
+
+const dropZone = (lane) => ({ ondragover: (event) => event.preventDefault(), ondrop: (event) => { event.preventDefault(); dropOn(lane); } });
+
+function laneSection(lane, tasks) {
+  const main = lane === "Today", mine = L.inLane(tasks, lane);
+  const done = store.state.tasks.filter((task) => task.lane === "Done" && task.doneOn?.slice(0, 10) === today()).length;
+  return el("section", { className: "lane" + (main ? " main" : ""), "aria-label": lane, ...dropZone(lane) },
+    heading(lane, main ? mine.length + " to do, " + done + " done" : mine.length),
+    el("div", { className: "blocks" }, main && !mine.length ? el("p", { className: "empty" }, "Nothing on your plate today") : null, L.groupTasks(mine).map((group) => block(group, lane)), addLine(lane, lane)));
+}
+
+function personRow(place, { person, tasks, since }) {
+  const pick = () => { view.person = view.person === person ? null : person; draw(); };
+  const filter = button([el("span", { className: "who" }, shortName(person), el("small", {}, plural(tasks.length))), el("span", { className: "age" }, since ? L.age(since, today()) : "")], pick, { "aria-pressed": String(view.person === person) });
+  return [el("div", { className: "person" }, face(person, place), filter), swapField(place, person, tasks)];
+}
+
+function peopleColumn(tasks) {
+  const onMe = L.waitingOnMe(tasks), onThem = L.iWaitOn(tasks);
+  return el("aside", { className: "column people", "aria-label": "People" },
+    foldingList("I am waiting on", onThem.reduce((sum, row) => sum + row.tasks.length, 0), dropZone(null),
+      onThem.map((row) => el("div", {}, row.person ? personRow("waiting", row) : null, el("div", { className: row.person ? "owed" : "" }, row.tasks.map((task) => card(task, { grouped: true }))))),
+      addLine("waiting", "I am waiting on")),
+    foldingList("Waiting on me", tasks.filter((task) => task.waiting === L.ON_ME && task.lane !== "Done" && L.peopleOf(task).length).length, {},
+      onMe.length ? onMe.flatMap((row) => personRow("me", row)) : el("p", { className: "empty" }, "Nobody")));
+}
+
+// Checking Slack and Gmail, only when the button is pressed
+
+async function check() {
+  if (view.step) return;
+  view.checked = "";
+  try {
+    view.checked = await sweep({ mcp: connectors, ask, state: store.state, onStep: (step) => { view.step = step; draw(); } });
+  } catch (error) {
+    view.checked = "Check stopped, nothing was saved. " + error.message;
+  }
+  view.step = null;
+  draw();
+  update(true);
+}
+
+const checkButton = () => button(view.step || "Check Slack and Gmail", check, { id: "check", "aria-disabled": view.step ? "true" : null });
+
+function suggestionBar([first, ...rest]) {
+  if (!first) return null;
+  const source = L.safeLink(first.source);
+  return el("section", { className: "suggestion", "aria-label": "Suggestions from Claude" },
+    el("div", {}, el("small", {}, first.kind + ", " + (rest.length ? "1 of " + (rest.length + 1) + " suggestions" : "last suggestion")),
+      el("b", {}, first.title), " ", el("span", {}, first.problem || first.why, " "), source ? el("a", { href: source, target: "_blank", rel: "noopener" }, "Source") : null),
+    el("div", { className: "answers" }, button("Dismiss", () => store.answer(false)), first.problem ? null : button(VERBS[first.kind] || "Accept", () => store.answer(true), { className: "yes" })));
+}
+
+// Drawing: the whole page is rebuilt, and the field being typed in keeps its text, focus and cursor.
+// A focused button or link is found again by its name, counting those before it with the same name
+
+const alike = (node) => [...app.querySelectorAll(node.tagName)].filter((other) => other.ariaLabel === node.ariaLabel && other.textContent === node.textContent);
+
+function draw() {
+  if (dragged || pressing || composing || document.activeElement?.id === "due") { stale = true; return; }
+  stale = false;
+  const { state } = store, focused = document.activeElement;
+  const kept = focused?.id && app.contains(focused) ? { id: focused.id, value: focused.value, start: focused.selectionStart, end: focused.selectionEnd, typed: focused.matches("input, textarea"), edited: isEdited(focused) } : null;
+  const control = !kept && focused?.matches("button, a") && app.contains(focused) ? { node: focused, place: alike(focused).indexOf(focused) } : null;
+  const tasks = state.tasks.filter(matchesSearch), lost = L.unplaced(tasks);
+  if (![...L.waitingOnMe(tasks), ...L.iWaitOn(tasks)].some(({ person }) => person === view.person)) view.person = null;
+  drawing = true;
+  app.replaceChildren(...[
+    el("header", {}, el("div", { className: "name" }, el("img", { src: ICON, alt: "" }), el("h1", {}, "On my plate"), el("span", {}, new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }).replace(",", ""))),
+      el("div", { className: "status" }, el("span", { role: "status" }, state.status),
+        state.canUndo ? button("Undo", () => store.undo()) : null, ask && state.loaded ? checkButton() : null, button("Refresh", () => update(true)),
+        el("input", { id: "search", type: "search", "aria-label": "Search tasks", placeholder: "Search", value: view.search, oninput: (event) => { view.search = event.target.value; draw(); } }))),
+    view.checked ? el("p", { className: "checked", role: "status" }, view.checked) : null,
+    suggestionBar(state.suggestions),
+    state.loaded ? el("main", {},
+      el("div", { className: "column first" }, laneSection("Today", tasks)),
+      el("div", { className: "column second" }, laneSection("Next", tasks), laneSection("Later", tasks), laneSection("Ongoing", tasks),
+        lost.length ? el("section", { "aria-label": "No list yet" }, heading("No list yet", lost.length), el("div", { className: "blocks" }, lost.map((task) => card(task)))) : null),
+      peopleColumn(tasks)) : null,
+  ].filter(Boolean));
+  const again = kept && document.getElementById(kept.id);
+  if (again) {
+    again.focus({ preventScroll: true });
+    const isDraft = kept.id.startsWith("draft-") || kept.id === "search";
+    if (kept.typed && kept.edited && !isDraft && !view.justOpened) again.value = kept.value;
+    if (kept.typed && again.type !== "search") again.setSelectionRange(kept.start, kept.end);
+  }
+  if (control) alike(control.node)[control.place]?.focus({ preventScroll: true });
+  const title = view.justOpened && document.getElementById("title");
+  if (title) {
+    title.focus({ preventScroll: true });
+    title.setSelectionRange(title.value.length, title.value.length);
+  }
+  const swap = view.swap?.justOpened && document.getElementById("draft-swap");
+  if (swap) {
+    swap.focus({ preventScroll: true });
+    swap.select();
+    swap.dispatchEvent(new Event("input", { bubbles: true })); // Opens the list of people
+    view.swap.justOpened = false;
+  }
+  view.justOpened = false;
+  drawing = false;
+  placeList();
+}
+
+// A redraw between press and release would lose the click, so it waits
+
+addEventListener("pointerdown", (event) => { pressing = true; pressedOutside = !event.target.closest(".task, #people-list"); }, true);
+for (const name of ["pointerup", "pointercancel"]) addEventListener(name, () => setTimeout(() => { pressing = false; if (stale) draw(); }, 60), true);
+
+// So does one in the middle of an accented letter
+
+addEventListener("compositionstart", () => { composing = true; });
+addEventListener("compositionend", () => { composing = false; if (stale) draw(); });
+
+addEventListener("click", () => {
+  if (pressedOutside) closeTask();
+  pressedOutside = false;
+});
+
+addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeTask();
+  if (!store || event.metaKey || event.ctrlKey || event.altKey || event.target.closest?.("input, textarea, select")) return;
+  const open = store.state.tasks.find(isOpened);
+  if (event.key === "n") { event.preventDefault(); document.getElementById("draft-Today")?.focus(); }
+  if (event.key === "/") { event.preventDefault(); document.getElementById("search")?.focus(); }
+  if (event.key === "e" && open) { view.open = null; store.finish(open); }
+});
+
+const update = (again) => store.refresh(again).then(() => store.loadPhotos(again));
+
+async function start(saved) {
+  Object.assign(view.drafts, saved?.drafts);
+  app.textContent = "Connecting to Notion";
+  const mcp = window.claude ? await window.claude.use("mcp") : null;
+  if (!mcp) { app.textContent = "This page can't reach Notion here. Open it in Claude while signed in. Your tasks are safe in Notion."; return; }
+  connectors = mcp;
+  store = createStore(mcp, draw);
+  startTagging({ offer: store.offerPeople, onPick: (user) => store.state.users.set(user.id, user) });
+  window.claude.use("sample").then((sample) => { ask = sample; draw(); });
+  draw();
+  update(true);
+  setInterval(() => { if (!document.hidden) update(); }, 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) update(true); });
+}
+
+window.claude?.hot?.snapshot?.(() => ({ drafts: view.drafts }));
+if (window.claude?.hot?.ready) window.claude.hot.ready(start);
+else start(window.claude?.hot?.data);
+
+// The icon, in the header and when installed as a desktop app: a plate with one thing on it, between a fork and a knife
+
+function drawIcon() {
+  const canvas = el("canvas", { width: 256, height: 256 }), pen = canvas.getContext("2d");
+  const shape = (colour, x, y, width, height, radius) => { pen.fillStyle = colour; pen.beginPath(); pen.roundRect(x, y, width, height, radius); pen.fill(); };
+  const disc = (colour, radius) => shape(colour, 128 - radius, 128 - radius, radius * 2, radius * 2, radius);
+  const ink = "#1d1d1b";
+  shape("#fafaf8", 20, 20, 216, 216, 48);
+  disc(ink, 58);
+  disc("#fff", 51);
+  disc("#dcdcd6", 38);
+  disc("#fff", 34);
+  disc("#d3381c", 20);
+  for (const x of [35, 45, 55]) shape(ink, x, 72, 5, 36, 2.5);
+  shape(ink, 35, 98, 25, 14, 7);
+  shape(ink, 43, 104, 9, 80, 4.5);
+  shape(ink, 200, 72, 17, 62, [4, 14, 4, 4]);
+  shape(ink, 200, 122, 9, 62, 4.5);
+  return canvas.toDataURL("image/png");
+}
+
+window.claude?.use("desktop").then((desktop) => desktop?.app?.dock.setIcon(ICON)).catch(console.error);
