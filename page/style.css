@@ -102,11 +102,7 @@ button.face:focus-visible { border-radius: 50%; }
 .row:has(.face:nth-child(3)), .owed .row:has(.face:nth-child(2)) { flex-wrap: wrap; }
 .faces:has(.face:nth-child(3)), .owed .faces:has(.face:nth-child(2)) { flex: 0 0 calc(100% - 36px); flex-wrap: wrap; margin: 2px 0 2px 36px; }
 
-.under { margin: 0 0 2px 36px; font-size: 14px; line-height: 20px; color: var(--soft); }
-.under p { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
-.under a { text-underline-offset: 3px; }
-.under > a { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.under a:hover { color: var(--ink); }
+.under { margin: 0 0 2px 36px; font-size: 14px; line-height: 20px; color: var(--soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
 
 .files { margin: 4px 0 2px 36px; display: flex; flex-wrap: wrap; gap: 6px; }
 .details .files { margin: 0; }
@@ -124,8 +120,19 @@ button.face:focus-visible { border-radius: 50%; }
 .file .sheet { background: #22885a; }
 .file .slides { background: #d99a1c; }
 .file .form { background: #7248b5; }
-.file .page { width: 14px; border: 1.5px solid var(--ink); border-radius: 3px; background: #fff; display: grid; place-items: center; font: 700 9px/1 Georgia, serif; }
-.file .page::before { content: "N"; }
+.file :is(.notion, .slack, .gmail, .claude, .anthropic, .aws) { width: 14px; border-radius: 3px; display: grid; place-items: center; font: 700 10px/1 sans-serif; color: #fff; }
+.file .notion { border: 1.5px solid var(--ink); background: #fff; font: 700 9px/1 Georgia, serif; color: var(--ink); }
+.file .notion::before { content: "N"; }
+.file .slack { background: #611f69; }
+.file .slack::before { content: "#"; }
+.file .gmail { background: #cf3a2e; }
+.file .gmail::before { content: "M"; }
+.file .claude { background: #d0704f; }
+.file .claude::before { content: "C"; }
+.file .anthropic { background: #1f1e1d; }
+.file .anthropic::before { content: "A"; }
+.file .aws { background: #232f3e; color: #ff9900; font-size: 9px; }
+.file .aws::before { content: "a"; }
 
 .details { margin: 8px 0 4px 36px; display: grid; gap: 10px; font-size: 14px; }
 .moves, .fields, .links { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; }

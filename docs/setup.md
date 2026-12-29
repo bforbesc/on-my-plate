@@ -14,7 +14,7 @@ What is needed: a Claude plan with artifacts and connectors, a Notion workspace,
 
 ## 1. Connect the services
 
-In Claude's settings, under Connectors, connect Notion, Slack, Gmail and Google Drive. Notion is required. The check button needs both Slack and Gmail, and Google Drive shows the titles of linked files. The connector names must match the ones in step 5.
+In Claude's settings, under Connectors, connect Notion, Slack, Gmail and Google Drive. Notion is required. The check button needs both Slack and Gmail, and Google Drive shows the titles of linked files. Slack and Gmail also name linked messages and emails. The connector names must match the ones in step 5.
 
 ## 2. Make the Notion pages
 

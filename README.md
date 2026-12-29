@@ -11,7 +11,7 @@
 - **Shows what matters now.** Tasks sit in Today, Next, Later and Ongoing. Drag the dots to reorder them or change lists, or tick them off.
 - **Remembers who owes what.** One list shows what you are waiting on from others. Another shows who is waiting on you.
 - **Finds tasks you missed.** Press the envelope and Claude reads your recent Slack and Gmail messages, then suggests tasks. Nothing is added until you say yes.
-- **Keeps things together.** Notes and links show under each task, and Google files and Notion pages show by name.
+- **Keeps things together.** Notes and links show under each task. Links to Google files, Notion pages, emails and Slack messages show by name.
 
 It runs inside [Claude](https://claude.ai), and your tasks are saved in your own [Notion](https://www.notion.com).
 
@@ -25,7 +25,7 @@ That makes a task called "Send the slides", tags Ana and sets it for Friday. "to
 
 ## Get your own
 
-You need a Claude account that can use artifacts and connectors, and a Notion account. The envelope button needs both Slack and Gmail connected. Google Drive is optional and shows the names of linked files.
+You need a Claude account that can use artifacts and connectors, and a Notion account. The envelope button needs both Slack and Gmail connected. Google Drive is optional. Connected tools also give the names of linked files, emails and messages.
 
 You do not have to write code. Open [Claude Code](https://claude.com/claude-code) and paste this:
 
@@ -41,7 +41,8 @@ Claude makes the Notion pages and your private dashboard. When the dashboard ope
 
 - Your dashboard starts private to you, and your tasks stay in your own Notion.
 - It never sends a message to anyone. Slack, Gmail and Google Drive are only read.
-- Slack and Gmail are read only when you press the envelope. Those messages go to Claude, in your own account, to find suggestions.
+- Slack and Gmail are searched for tasks only when you press the envelope. Those messages go to Claude, in your own account, to find suggestions.
+- When a task links to an email or a Slack message, the page looks up that one to show its subject, person or channel. That does not go to Claude.
 - This repository holds only code. Nobody's tasks, messages or passwords are in it.
 
 ## For developers and AI agents

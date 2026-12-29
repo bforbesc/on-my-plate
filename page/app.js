@@ -144,23 +144,20 @@ function card(task, { grouped = false } = {}) {
   return node;
 }
 
-// The note and the link of a closed task. A click on the words opens the task
+// The note of a closed task. A click on the words opens the task
 
 function underTask(task) {
-  const notes = store.state.notes.get(task.url), source = L.linkedFile(task.source) ? null : L.safeLink(task.source);
-  const link = (href) => el("a", { href, target: "_blank", rel: "noopener", draggable: false, "data-tip": href }, href.replace(/^https:\/\/(www\.)?/, ""));
-  const words = notes ? L.notePreview(notes).map((part) => (part.link ? link(part.link) : part.text)) : [];
-  if (!words.length && !source) return null;
-  return el("div", { className: "under" }, words.length ? el("p", { onclick: (event) => { if (!event.target.closest("a")) openTask(task); } }, words) : null, source ? link(source) : null);
+  const notes = store.state.notes.get(task.url), words = notes ? L.notePreview(notes) : "";
+  return words ? el("p", { className: "under", onclick: () => openTask(task) }, words) : null;
 }
 
-// Google files and Notion pages show as their own name, with a cross to take the link off. The file itself is never touched
+// Links show by name, with a cross to take the link off. What it leads to is never touched
 
 function fileChips(links, remove) {
   const chips = [...new Set(links)].filter(L.linkedFile).map((link) => {
     const { app, id, kind, name: nameInLink } = L.linkedFile(link), { name = nameInLink, problem } = store.state.files.get(id) || {};
-    const any = app + " " + kind;
-    const open = el("a", { href: link, target: "_blank", rel: "noopener", draggable: false, "data-tip": problem || "Open " + (name || any), "aria-label": "Open " + (name || any) }, el("i", { className: kind.toLowerCase() }), el("span", {}, name || any));
+    const any = app + (kind ? " " + kind : "");
+    const open = el("a", { href: link, target: "_blank", rel: "noopener", draggable: false, "data-tip": problem || "Open " + (name || any), "aria-label": "Open " + (name || any) }, el("i", { className: any.toLowerCase() }), el("span", {}, name || any));
     return el("span", { className: "file" }, open, remove ? button("×", () => remove(link), { "data-tip": "Remove link", "aria-label": "Remove the link to " + (name || "this " + any) }) : null);
   });
   return chips.length ? el("div", { className: "files" }, chips) : null;
@@ -229,14 +226,13 @@ function details(task) {
   const due = dueField(task);
   const people = L.peopleOf(task).map((person) => el("span", { className: "person-tag" }, button(fullName(person), () => startSwap(task.url, person), { "data-tip": "Change person", "aria-label": "Change " + fullName(person) }), button("×", () => store.removePerson(task, person), { "data-tip": "Remove person", "aria-label": "Remove " + fullName(person) })));
   const addPerson = el("form", { onsubmit: (event) => { event.preventDefault(); const name = (view.drafts.person || "").trim(); if (name) { view.drafts.person = ""; draw(); store.addPerson(task, name); } } }, draftInput("person", "Add a person"));
-  const source = L.linkedFile(task.source) ? null : L.safeLink(task.source), page = L.safeLink(task.url);
-  const link = (href, label) => (href ? el("a", { href, target: "_blank", rel: "noopener" }, label) : null);
+  const page = L.safeLink(task.url);
 
   return el("div", { className: "details" },
     el("div", { className: "moves", role: "group", "aria-label": "Move or mark" }, moves),
     el("div", { className: "fields" }, waiting, el("label", {}, "Due", due)),
     el("div", { className: "fields" }, people, addPerson), notesBox(task), noteFiles(task),
-    el("div", { className: "links" }, link(source, "Open source"), link(page, "Open in Notion")));
+    el("div", { className: "links" }, page ? el("a", { href: page, target: "_blank", rel: "noopener" }, "Open in Notion") : null));
 }
 
 // Saved on leaving the field, because each digit typed is already a date. Nothing is redrawn until then

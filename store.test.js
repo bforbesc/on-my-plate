@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createStore } from "./page/store.js";
 import { fakeNotion } from "./fake-notion.js";
 import { PHOTOS } from "./page/config.js";
-import { inLane, localDate, reorder } from "./page/logic.js";
+import { inLane, linkedFile, localDate, reorder } from "./page/logic.js";
 
 async function open() {
   const notion = fakeNotion();
@@ -224,6 +224,33 @@ test("a Notion page that cannot be read says why", async () => {
   await store.idle();
   await new Promise((r) => setTimeout(r, 5));
   assert.deepEqual(store.state.files.get("0123456789abcdef0123456789abcdef"), { problem: "Page not found." });
+});
+
+async function nameOfLink(source, prepare = () => {}) {
+  const { notion, store, find } = await open();
+  prepare(notion);
+  store.change(find("Share the test set"), { source });
+  await store.idle();
+  await settle();
+  return { notion, file: store.state.files.get(linkedFile(source).id) };
+}
+
+const slackLink = (message) => "https://team.slack.com/archives/" + message.channel + "/p" + (message.at / 1000).toFixed(6).replace(".", "");
+
+test("a Slack message is named by who it is with, or by its channel", async () => {
+  const { slack } = fakeNotion();
+  const add = (message) => (notion) => notion.slack.push(message);
+  const direct = { ...slack[0], at: 1798400000123 }, inChannel = { ...slack[2], at: 1798400100123 };
+  assert.deepEqual((await nameOfLink(slackLink(direct), add(direct))).file, { name: "Message with Marta Reis" });
+  assert.deepEqual((await nameOfLink(slackLink(inChannel), add(inChannel))).file, { name: "Message in #course" });
+  assert.deepEqual((await nameOfLink(slackLink(direct))).file, { problem: "Slack did not find this message." });
+});
+
+test("an email is named by its subject", async () => {
+  const link = "https://mail.google.com/mail/#all/thread-f:1234567890123456789";
+  const { notion, file } = await nameOfLink(link, (notion) => notion.mail.push({ id: "112210f47de98115", messages: [{ subject: "Room booking" }] }));
+  assert.deepEqual(file, { name: "Room booking" });
+  assert.equal(notion.inputs.find(({ tool }) => tool === "get_thread").input.messageFormat, "MINIMAL");
 });
 
 test("without Google Drive the tasks still load, and the link says why it has no name", async () => {

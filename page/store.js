@@ -22,8 +22,8 @@ const today = () => L.localDate(new Date());
 
 export function createStore(mcp, onChange) {
   const state = { tasks: [], suggestions: [], users: new Map(), profiles: new Map(), photos: new Map(), files: new Map(), notes: new Map(), status: "Reading from Notion", change: "", changedAt: 0, canUndo: false, loaded: false };
-  const soughtPhotos = new Set(), soughtAgain = new Set(), latestText = new Map();
-  let queue = Promise.resolve(), photoQueue = Promise.resolve(), noteQueue = Promise.resolve(), waiting = 0, changes = 0, undoLast = null, failure = null, driveProblem = null, profileProblem = null;
+  const soughtPhotos = new Set(), soughtAgain = new Set(), latestText = new Map(), noAccess = new Map();
+  let queue = Promise.resolve(), photoQueue = Promise.resolve(), noteQueue = Promise.resolve(), waiting = 0, changes = 0, undoLast = null, failure = null, profileProblem = null;
 
   const call = async (tool, input, cache = false) => (await mcp.callTool(SERVER, tool, input, { cache })).payload;
   const updatePage = (url, properties) => call("notion-update-page", { page_id: url, command: "update_properties", properties, allow_async: false });
@@ -76,38 +76,49 @@ export function createStore(mcp, onChange) {
     }
   }
 
-  // Google files and Notion pages are named on the side, so a slow or refused answer never holds up the tasks
+  // Links are named on the side, so a slow or refused answer never holds up the tasks
+
+  const LASTING = { staleTime: 3600000, gcTime: 604800000 };
+  const ask = async (server, tool, input) => (await mcp.callTool(server, tool, input, { cache: LASTING })).payload;
+  const NAMERS = {
+    Google: ["Google Drive", async (fileId) => (await ask("Google Drive", "get_file_metadata", { fileId, excludeContentSnippets: true })).title],
+    Notion: [SERVER, async (id) => (await ask(SERVER, "notion-fetch", { id })).title.trim()],
+    Gmail: ["Gmail", async (threadId) => (await ask("Gmail", "get_thread", { threadId, messageFormat: "MINIMAL" })).messages[0].subject],
+    Slack: ["Slack", nameMessage],
+  };
 
   async function nameFiles() {
     const links = [...state.tasks.map((task) => task.source), ...[...state.notes.values()].flatMap((notes) => L.linksIn(notes.text))];
-    for (const { app, id } of links.map(L.linkedFile).filter(Boolean)) {
+    for (const { app, id } of links.map(L.linkedFile).filter((link) => link?.id)) {
       if (state.files.has(id)) continue;
       state.files.set(id, {});
-      state.files.set(id, await (app === "Notion" ? readPageName(id) : readFileName(id)));
+      state.files.set(id, await readName(id, ...NAMERS[app]));
       onChange();
     }
   }
 
-  const LASTING = { staleTime: 3600000, gcTime: 604800000 };
-
-  async function readPageName(id) {
+  async function readName(id, server, read) {
+    if (noAccess.has(server)) return { problem: noAccess.get(server) };
     try {
-      return { name: (await call("notion-fetch", { id }, LASTING)).title.trim() };
+      return { name: await read(id) };
     } catch (error) {
-      return { problem: explain(error) };
+      const problem = explain(error, server);
+      if (ACCESS_LOST.includes(error.code)) noAccess.set(server, problem);
+      return { problem };
     }
   }
 
-  async function readFileName(id) {
-    if (driveProblem) return { problem: driveProblem };
-    try {
-      const { payload } = await mcp.callTool("Google Drive", "get_file_metadata", { fileId: id, excludeContentSnippets: true }, { cache: LASTING });
-      return { name: payload.title };
-    } catch (error) {
-      const problem = explain(error, "Google Drive");
-      if (ACCESS_LOST.includes(error.code)) driveProblem = problem;
-      return { problem };
-    }
+  // Slack has no tool for one message, so it is searched for by its place and its second
+
+  async function nameMessage(id) {
+    const [channel, ts] = id.split(" "), second = Math.floor(ts);
+    const { result: profile } = await ask("Slack", "slack_read_user_profile", {});
+    const { results } = await ask("Slack", "slack_search_public_and_private", { filters: "in:<#" + channel + ">", after: String(second), before: String(second + 1), content_types: "messages", include_context: false, include_bots: true });
+    const found = results.split(/^### Result .*$/m).find((part) => part.includes("\nMessage_ts: " + ts + "\n"));
+    if (!found) throw new Error("Slack did not find this message.");
+    const me = profile.match(/^User ID: (\w+)/m)?.[1], people = found.match(/^Participants: (.+)$/m)?.[1] || "";
+    const others = [...people.matchAll(/([^,]+?) \(ID: (\w+)\)/g)].filter(([, , person]) => person !== me).map(([, name]) => name.trim());
+    return others.length ? "Message with " + others.join(", ") : "Message in " + found.match(/^Channel: (.+) \(ID/m)[1];
   }
 
   // Found by name, then checked by Notion account, because names repeat and may be written differently

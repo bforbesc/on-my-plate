@@ -40,12 +40,11 @@ export function readNotes(pageText) {
   return { text: fromMarkdown(body), editable: !/[*~`$<[_{]/.test(leftover) };
 }
 
-// What shows under a task: the words and links of its note, without formatting marks. Google files and Notion pages are left out, as they show by name
+// What shows under a task: the words of its note, without formatting marks. Links are left out, as they show by name
 
 export function notePreview({ text, editable }) {
   const plain = editable ? text : text.replace(/<[^>]*>/g, "").replace(/\[([^\]]*)\]\((https?:[^)]+)\)/g, "$1 $2").replace(/\*\*|~~|^#+ /gm, "");
-  const kept = plain.split(URL_PART).filter((part) => !linkedFile(part)).join("").replace(/\s*\n\s*/g, "\n").trim();
-  return kept.split(URL_PART).filter(Boolean).map((part) => (safeLink(part) ? { link: part } : { text: part }));
+  return plain.split(URL_PART).filter((part) => !safeLink(part)).join("").replace(/\s*\n\s*/g, "\n").trim();
 }
 
 // The photo page: a heading with a name, then that person's photo
@@ -262,7 +261,7 @@ export function reorder(tasks, lane, dragged, target, isBelow) {
 
 export const safeLink = (url) => (/^https:\/\//.test(url || "") ? url : null);
 
-// Links to Google files and Notion pages
+// What a link leads to. With an id, its real name can be asked for. Until then, or without one, it is named from its address
 
 const KINDS = { "docs.google.com/document": "Doc", "docs.google.com/spreadsheets": "Sheet", "docs.google.com/presentation": "Slides", "docs.google.com/forms": "Form", "drive.google.com/file": "File", "drive.google.com/open": "File", "drive.google.com/drive": "Folder" };
 
@@ -272,14 +271,43 @@ function googleFile(url) {
   return KINDS[place] && id ? { app: "Google", id, kind: KINDS[place] } : null;
 }
 
-// The address of a Notion page often holds its name, which shows until Notion gives the real one
-
 function notionPage(url) {
   const [, name, id] = (url || "").match(/^https:\/\/(?:(?:www|app)\.)?notion\.(?:com|so)\/(?:[^?#]*\/)?(?:([\w-]+)-)?([0-9a-f]{32})(?=[?#]|$)/) || [];
   return id ? { app: "Notion", id, kind: "Page", name: name?.replaceAll("-", " ") } : null;
 }
 
-export const linkedFile = (url) => googleFile(url) || notionPage(url);
+function slackMessage(url) {
+  const [, channel, seconds, rest] = (url || "").match(/^https:\/\/[\w-]+\.slack\.com\/archives\/(\w+)\/p(\d{10})(\d{6})(?=[?#]|$)/) || [];
+  return channel ? { app: "Slack", id: channel + " " + seconds + "." + rest, kind: "message" } : null;
+}
+
+// Gmail writes a thread's number in the address, and asks for the same number in base 16
+
+function gmailThread(url) {
+  const [, number] = (url || "").match(/^https:\/\/mail\.google\.com\/.*[#/]thread-f:(\d+)/) || [];
+  return number ? { app: "Gmail", id: BigInt(number).toString(16), kind: "email" } : null;
+}
+
+const SITES = [
+  ["Claude", /^(.+\.)?claude\.(ai|com)$/],
+  ["Anthropic", /^(.+\.)?anthropic\.com$|^anthropic(-[a-z]+)*\.skilljar\.com$/],
+  ["AWS", /^(.+\.)?(aws\.amazon\.com|skillbuilder\.aws)$/],
+  ["Slack", /\.slack\.com$/],
+  ["Gmail", /^mail\.google\.com$/],
+];
+const NO_NAME = /^(home|index|mail)?(\.\w+)?$/;
+const WORDS = /^(?=.*[a-z]{2})([a-z]{1,20}\d{0,2}|\d{1,4})([-_]([a-z]{1,20}\d{0,2}|\d{1,4}))*$/i;
+
+function webPage(url) {
+  const [, host, path] = (url || "").match(/^https:\/\/(?:www\.)?([^/?#]+)([^?#]*)/) || [];
+  if (!host) return null;
+  const site = SITES.find(([, hosts]) => hosts.test(host))?.[0];
+  const last = path.split("/").filter((part) => !NO_NAME.test(part)).at(-1)?.replace(/\.\w+$/, "");
+  const words = WORDS.test(last || "") ? last[0].toUpperCase() + last.slice(1).replace(/[-_]/g, " ") : null;
+  return { app: site || host, kind: site === "Claude" ? path.match(/^\/(chat|project|artifact|code)/)?.[1] : null, name: words && !site ? words + " · " + host : words };
+}
+
+export const linkedFile = (url) => googleFile(url) || notionPage(url) || slackMessage(url) || gmailThread(url) || webPage(url);
 
 export const linksIn = (text) => text.match(/https:\/\/[^\s<>"]+/g) || [];
 

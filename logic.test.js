@@ -180,7 +180,7 @@ test("links and page mentions come back from Notion as plain links", () => {
   assert.equal(L.readNotes("<content>\n[a label](https://x.y)\n</content>").editable, false);
 });
 
-test("Google links are recognised by kind, other links are not", () => {
+test("Google links are recognised by kind, lookalikes are not", () => {
   const id = "1uMOPzSiMkwijOJXYl5tuFyCawbrbGy17";
   assert.deepEqual(L.linkedFile("https://docs.google.com/document/d/" + id + "/edit?tab=t.0#heading=h.x"), { app: "Google", id, kind: "Doc" });
   assert.deepEqual(L.linkedFile("https://docs.google.com/spreadsheets/u/1/d/" + id + "/edit#gid=0"), { app: "Google", id, kind: "Sheet" });
@@ -188,7 +188,8 @@ test("Google links are recognised by kind, other links are not", () => {
   assert.deepEqual(L.linkedFile("https://drive.google.com/file/d/" + id + "/view"), { app: "Google", id, kind: "File" });
   assert.deepEqual(L.linkedFile("https://drive.google.com/open?id=" + id), { app: "Google", id, kind: "File" });
   assert.deepEqual(L.linkedFile("https://drive.google.com/drive/folders/" + id), { app: "Google", id, kind: "Folder" });
-  for (const url of ["https://example.com/document/d/" + id, "https://docs.google.com.example.com/document/d/" + id, "http://docs.google.com/document/d/" + id, "", null]) assert.equal(L.linkedFile(url), null);
+  for (const url of ["https://example.com/document/d/" + id, "https://docs.google.com.example.com/document/d/" + id]) assert.notEqual(L.linkedFile(url).app, "Google");
+  for (const url of ["http://docs.google.com/document/d/" + id, "", null]) assert.equal(L.linkedFile(url), null);
 });
 
 test("a link pasted in a task is taken out of its text", () => {
@@ -255,14 +256,14 @@ test("only a picture kept by Slack is taken from a web link", () => {
   assert.equal(L.slackPictureOf(page("https://avatars.slack-edge.com.example.com/ana.png")), null);
 });
 
-test("under a task, a note shows its text and links, and leaves Google files to their own chips", () => {
+test("under a task, a note shows its words, and leaves its links to their own chips", () => {
   const show = (text, editable = true) => L.notePreview({ text, editable });
-  assert.deepEqual(show("Ask first\n\nSee https://example.com/a and\nhttps://docs.google.com/document/d/review-doc-0123456789/edit"),
-    [{ text: "Ask first\nSee " }, { link: "https://example.com/a" }, { text: " and" }]);
-  assert.deepEqual(show("3 < 4 > 2 ** 1"), [{ text: "3 < 4 > 2 ** 1" }]);
-  assert.deepEqual(show('# Plan\n**Bold** [agenda](https://example.com/b)\n<image source="x" />', false), [{ text: "Plan\nBold agenda " }, { link: "https://example.com/b" }]);
-  assert.deepEqual(show(" \n"), []);
-  assert.deepEqual(show("https://docs.google.com/document/d/review-doc-0123456789/edit"), []);
+  assert.equal(show("Ask first\n\nSee https://example.com/a and\nhttps://docs.google.com/document/d/review-doc-0123456789/edit"), "Ask first\nSee  and");
+  assert.equal(show("3 < 4 > 2 ** 1"), "3 < 4 > 2 ** 1");
+  assert.equal(show('# Plan\n**Bold** [agenda](https://example.com/b)\n<image source="x" />', false), "Plan\nBold agenda");
+  assert.equal(show(" \n"), "");
+  assert.equal(show("https://app.notion.com/p/team/Launch-plan-0123456789abcdef0123456789abcdef"), "");
+  assert.equal(show("Old http://example.com/a"), "Old http://example.com/a");
 });
 
 test("a hover label sits centred under its button, stays on screen, and goes above when there is no room below", () => {
@@ -279,9 +280,30 @@ test("Notion links are recognised, with the name in the address until the real o
   assert.deepEqual(L.linkedFile("https://app.notion.com/p/team/Launch-plan-" + id + "?source=copy_link"), page("Launch plan"));
   assert.deepEqual(L.linkedFile("https://www.notion.so/team/Launch-plan-" + id + "#" + id.replace("0", "f")), page("Launch plan"));
   assert.deepEqual(L.linkedFile("https://app.notion.com/p/" + id + "?v=" + id.replace("0", "f")), page(undefined));
-  for (const url of ["https://example.com/Launch-plan-" + id, "https://app.notion.com.example.com/p/" + id, "http://app.notion.com/p/" + id, "https://app.notion.com/login"]) assert.equal(L.linkedFile(url), null);
+  for (const url of ["https://example.com/Launch-plan-" + id, "https://app.notion.com.example.com/p/" + id, "https://app.notion.com/login"]) assert.notEqual(L.linkedFile(url).app, "Notion");
 });
 
-test("under a task, a Notion link in the note is left to its own chip", () => {
-  assert.deepEqual(L.notePreview({ text: "Read https://app.notion.com/p/team/Launch-plan-0123456789abcdef0123456789abcdef", editable: true }), [{ text: "Read" }]);
+test("Slack messages and Gmail threads are recognised by the ids their tools ask for", () => {
+  const slack = { app: "Slack", id: "D0123ABCD 1798400000.123456", kind: "message" };
+  assert.deepEqual(L.linkedFile("https://team.slack.com/archives/D0123ABCD/p1798400000123456"), slack);
+  assert.deepEqual(L.linkedFile("https://team.slack.com/archives/D0123ABCD/p1798400000123456?thread_ts=1798390000.000100&cid=D0123ABCD"), slack);
+  assert.deepEqual(L.linkedFile("https://mail.google.com/mail/?authuser=me@example.com#all/thread-f:1234567890123456789|msg-f:1234567890123456999"), { app: "Gmail", id: "112210f47de98115", kind: "email" });
+  for (const url of ["https://team.slack.com.example.com/archives/D0123ABCD/p1798400000123456", "https://example.com/#all/thread-f:1234567890123456789"]) assert.equal(L.linkedFile(url).id, undefined);
+  assert.equal(L.linkedFile("https://team.slack.com/archives/C0123ABCD").app, "Slack");
+  assert.equal(L.linkedFile("https://mail.google.com/mail/u/0/#inbox/FMfcgzExample").app, "Gmail");
+});
+
+test("other links are named from their address, with the site when it is not a known one", () => {
+  const show = (url) => { const { app, kind, name } = L.linkedFile(url); return [app, name || [app, kind].filter(Boolean).join(" ")]; };
+  assert.deepEqual(show("https://claude.ai/chat/0a1b2c3d-1111-2222-3333-444455556666"), ["Claude", "Claude chat"]);
+  assert.deepEqual(show("https://claude.ai/artifact/2qqfdSb4S34UfxVxDs13cS"), ["Claude", "Claude artifact"]);
+  assert.deepEqual(show("https://claude.com/partners/case-studies/"), ["Claude", "Case studies"]);
+  assert.deepEqual(show("https://anthropic-partners.skilljar.com/path/partner-badge-claude-code"), ["Anthropic", "Partner badge claude code"]);
+  assert.deepEqual(show("https://www.anthropic.com"), ["Anthropic", "Anthropic"]);
+  assert.deepEqual(show("https://docs.aws.amazon.com/bedrock/latest/userguide/what-is-bedrock.html"), ["AWS", "What is bedrock"]);
+  assert.deepEqual(show("https://us-east-1.console.aws.amazon.com/bedrock/home?region=us-east-1#/"), ["AWS", "Bedrock"]);
+  assert.deepEqual(show("https://www.example.com/team_agenda?x=1"), ["example.com", "Team agenda · example.com"]);
+  assert.deepEqual(show("https://example.com/d/8f3a2k9q"), ["example.com", "example.com"]);
+  assert.deepEqual(show("https://claude.ai.example.com/pricing"), ["claude.ai.example.com", "Pricing · claude.ai.example.com"]);
+  assert.deepEqual(show("https://claude.ai@example.com/pricing")[0], "claude.ai@example.com");
 });

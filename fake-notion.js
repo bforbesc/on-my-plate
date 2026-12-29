@@ -71,11 +71,12 @@ export function fakeNotion() {
   ];
   const mail = [{ id: "m1", messages: [{ id: "m1a", sender: "lee@northwind.example", subject: "Logo", internalDate: String(ago(5)), plaintextBody: "The logo is approved.", viewUrl: "https://mail.example.com/#m1a" }] }];
   const ts = (message) => (message.at / 1000).toFixed(6);
-  const showMessage = (message, i) => `### Result ${i + 1} of 2\nChannel: ${message.name} (ID: ${message.channel})\nFrom: ${message.from} (ID: U9) \nTime: x\nMessage_ts: ${ts(message)}\nPermalink: [link](https://chat.example.com/${message.channel}/${ts(message)})\nText: \n${message.text.split("\n").map((line) => "> " + line).join("\n")}\n\n---\n\n`;
+  const showMessage = (message, i) => `### Result ${i + 1} of 2\nChannel: ${message.name} (ID: ${message.channel})\n${message.channel.startsWith("D") ? "Participants: Marta Reis (ID: U9), Sam Lee (ID: U1)\n" : ""}From: ${message.from} (ID: U9) \nTime: x\nMessage_ts: ${ts(message)}\nPermalink: [link](https://chat.example.com/${message.channel}/${ts(message)})\nText: \n${message.text.split("\n").map((line) => "> " + line).join("\n")}\n\n---\n\n`;
   Object.assign(tools, {
     slack_read_user_profile: () => ({ result: "User ID: U1\nReal Name: Sam Lee\nEmail: me@example.com\n" }),
-    slack_search_public_and_private: ({ channel_types, keywords, filters, after, cursor }) => {
-      const found = slack.filter((m) => m.at / 1000 >= Number(after) && channel_types.includes("im") === m.channel.startsWith("D") && (!keywords || m.text.includes("<@U1")) && (filters !== "from:me" || m.from.includes("me@"))).sort((a, b) => b.at - a.at);
+    slack_search_public_and_private: ({ channel_types = "", keywords, filters, after, before, cursor }) => {
+      const place = filters?.match(/^in:<#(\w+)>$/)?.[1];
+      const found = slack.filter((m) => place ? m.channel === place && m.at / 1000 >= Number(after) && m.at / 1000 <= Number(before) : m.at / 1000 >= Number(after) && channel_types.includes("im") === m.channel.startsWith("D") && (!keywords || m.text.includes("<@U1")) && (filters !== "from:me" || m.from.includes("me@"))).sort((a, b) => b.at - a.at);
       const from = Number(cursor || 0), page = found.slice(from, from + 2);
       return { results: "# Search Results for: \n\n" + (page.length ? page.map(showMessage).join("") : "No results found.\n"), pagination_info: from + 2 < found.length ? "For the next page of results use cursor `" + (from + 2) + "`\n" : "End of results - No more pages available.\n" };
     },
