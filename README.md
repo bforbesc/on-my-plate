@@ -26,6 +26,8 @@ Type it the way you would say it, then press Enter:
 
 That makes a task called "Send the slides", tags Ana and sets it for Friday. "today" and "tomorrow" work too.
 
+Or fill it in: while you type, the list, date, people and a note show under the line, in every list.
+
 ## Get your own
 
 You need a Claude account that can use artifacts and connectors, and a Notion account. The envelope button needs both Slack and Gmail connected. Google Drive is optional. Connected tools also give the names of linked files, emails and messages.

@@ -198,6 +198,7 @@ export function offerPeople(typed, users) {
 
 export const NAMED = "name:";
 export const peopleOf = (task) => [...task.people, ...task.other.split(",").map((name) => name.trim()).filter(Boolean).map((name) => NAMED + name)];
+export const asPeople = (everyone) => ({ people: everyone.filter((id) => !id.startsWith(NAMED)), other: everyone.filter((id) => id.startsWith(NAMED)).map((id) => id.slice(NAMED.length)).join(", ") });
 const byOrder = (a, b) => a.order - b.order;
 export const inLane = (tasks, lane) => tasks.filter((task) => task.lane === lane).sort(byOrder);
 export const unplaced = (tasks) => tasks.filter((task) => !task.lane && task.waiting !== ON_THEM).sort(byOrder);
@@ -230,6 +231,10 @@ export function iWaitOn(tasks) {
     return { person, tasks: theirs, since: oldest(theirs) };
   });
 }
+
+// Who waits on a new task. Until that is chosen, people on it wait on me, and without a list it is something I wait for
+
+export const waitingFor = (chosen, lane, hasPeople) => (chosen !== undefined ? chosen : !lane ? ON_THEM : hasPeople ? ON_ME : null);
 
 // Moving
 

@@ -344,3 +344,11 @@ test("a closed list says how many of its tasks are late, due today or due soon",
   assert.deepEqual(L.dueCounts(due("2026-12-20", "2026-12-01", TODAY, "2026-12-30", "2027-03-01", null), TODAY), [["late", "2 late"], ["today", "1 today"], ["soon", "1 soon"]]);
   assert.deepEqual(L.dueCounts(due(null, "2027-03-01"), TODAY), []);
 });
+
+test("people on a new task wait on me, unless something else was chosen", () => {
+  assert.equal(L.waitingFor(undefined, "Next", true), L.ON_ME);
+  assert.equal(L.waitingFor(undefined, "Next", false), null);
+  assert.equal(L.waitingFor(undefined, null, true), L.ON_THEM);
+  assert.equal(L.waitingFor(null, "Next", true), null);
+  assert.equal(L.waitingFor(L.ON_THEM, "Next", false), L.ON_THEM);
+});

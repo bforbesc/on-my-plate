@@ -65,7 +65,7 @@ h1 { font-size: var(--title-size); line-height: 1.1; letter-spacing: -.03em; }
 .suggestion b { font-weight: 600; }
 .suggestion .answers { display: flex; gap: 8px; }
 .suggestion button { height: 44px; padding: 0 16px; font-weight: 500; }
-.suggestion .yes { padding: 0 22px; border-radius: var(--chip-shape); background: var(--rim); color: var(--ground); }
+.yes { padding: 0 22px; border-radius: var(--chip-shape); background: var(--rim); color: var(--ground); }
 
 main { flex: 1 0 auto; display: grid; grid-template-columns: 13fr 10fr 7.5fr; gap: 40px 64px; }
 .column { display: flex; flex-direction: column; }
@@ -200,14 +200,15 @@ button.face:focus-visible { border-radius: var(--face-shape); }
 .details input, .details select { height: 44px; padding: 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; font-size: 16px; }
 .details label { display: flex; align-items: center; gap: 8px; color: var(--soft); }
 .details label > * { color: var(--ink); }
-.person-tag { display: flex; }
+.person-tag { display: flex; align-items: center; }
 .person-tag button { min-height: 44px; }
-.person-tag button + button { padding: 0 6px; color: var(--soft); }
-.person-tag button + button:hover { color: var(--must); }
+.person-tag button:last-child { padding: 0 6px; color: var(--soft); }
+.person-tag button:last-child:hover { color: var(--must); }
 .details textarea { display: block; width: 100%; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--box-shape); background: var(--card); resize: vertical; font-size: 16px; }
 .details textarea:focus-visible { border-color: var(--edge); }
 .details p { margin: 0; color: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; }
 .links a { min-height: 44px; display: flex; align-items: center; }
+.links .yes { min-height: 38px; }
 
 form { display: flex; align-items: center; gap: 14px; }
 .swap { margin: 4px 0 4px 36px; }
@@ -215,7 +216,8 @@ form { display: flex; align-items: center; gap: 14px; }
 .swap input:focus-visible { outline: none; }
 .swap a { font-size: 14px; white-space: nowrap; }
 .person + .swap { margin: 0 0 8px 44px; }
-form.add { margin-top: -8px; }
+.new { margin-top: -8px; }
+.new .details { scroll-margin-bottom: 20px; }
 form.add::before { content: "+"; flex: none; width: 23px; text-align: center; font-size: 18px; font-weight: 300; line-height: 1; color: var(--faint); }
 form.add input { flex: 1; height: 44px; padding: 0; border: 0; background: transparent; font-size: 14px; }
 form.add ::placeholder { color: var(--faint); }

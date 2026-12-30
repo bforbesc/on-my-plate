@@ -50,7 +50,7 @@ export function fakeNotion() {
     },
     "notion-create-pages": ({ parent, pages }) => {
       if (parent.data_source_id === C.SUGGESTIONS) { for (const page of pages) { const row = { url: "https://app.notion.com/p/s" + next++ }; write(row, page.properties); suggestions.push(row); } return { pages }; }
-      const row = { url: "https://app.notion.com/p/n" + next++, "Other people": "", Source: "", "Suggestion key": "" }; write(row, pages[0].properties); rows.push(row); return { pages: [{ url: row.url + "?pvs=204" }] };
+      const row = { url: "https://app.notion.com/p/n" + next++, "Other people": "", Source: "", "Suggestion key": "" }; write(row, pages[0].properties); rows.push(row); if (pages[0].content) notes[row.url] = pages[0].content; return { pages: [{ url: row.url + "?pvs=204" }] };
     },
     "notion-search": ({ query }) => ({ results: users.filter((u) => u.id !== "u2" && u.name.split(" ")[0] === query.split(" ")[0]).map((u) => ({ url: "https://app.notion.com/p/profile-" + u.id })) }),
     "notion-fetch": ({ id }) => ({ title: "Course outline 2027 ", text: id.includes("/profile-") ? (notes[id] || '<page url="' + id + '">') + '\n{"Notion User":["user://' + id.split("-").pop() + '"]}' : notes[id] ? "<content>\n" + notes[id] + "\n</content>" : "<blank-page>This page is blank</blank-page>" }),

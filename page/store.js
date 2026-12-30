@@ -302,11 +302,12 @@ export function createStore(mcp, onChange, finishedBefore = []) {
     if (edits.length) changeAll(edits, lane ? "Moved to " + lane : "Moved to I am waiting on");
   }
 
-  async function writeNew(task) {
+  async function writeNew(task, note) {
     const { url, doneOn, ...fields } = task;
     const filled = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null && value !== "" && value.length !== 0));
-    const { pages } = await call("notion-create-pages", { parent: { type: "data_source_id", data_source_id: C.TASKS }, pages: [{ properties: L.toProperties(filled) }], allow_async: false });
+    const { pages } = await call("notion-create-pages", { parent: { type: "data_source_id", data_source_id: C.TASKS }, pages: [{ properties: L.toProperties(filled), ...(note ? { content: L.toMarkdown(note) } : {}) }], allow_async: false });
     task.url = pages[0].url.split("?")[0];
+    if (note) state.notes.set(task.url, { text: note, editable: true });
   }
 
   const drop = (task) => { state.tasks = state.tasks.filter((other) => other !== current(task)); };
@@ -361,7 +362,9 @@ export function createStore(mcp, onChange, finishedBefore = []) {
     return { people, text: L.withoutMentions(text, names) };
   }
 
-  async function add(text, place) {
+  // What was chosen under the line of a new task goes together with what was typed in it
+
+  async function add(text, place, { lane = place === "waiting" ? null : place, note = "", ...chosen } = {}) {
     const { text: words, link } = L.takeLink(text);
     let tagged;
     try {
@@ -370,15 +373,16 @@ export function createStore(mcp, onChange, finishedBefore = []) {
       say(explain(error));
       return false;
     }
-    const { title, priority, due } = L.parseNewTask(tagged.text, today());
+    const { title, ...typed } = L.parseNewTask(tagged.text, today());
     if (!title) { say("Type what the task is, then tags like @name p2 fri."); return false; }
-    const isWaiting = place === "waiting", waitingFor = isWaiting ? L.ON_THEM : tagged.people.length ? L.ON_ME : null;
+    const people = [...new Set([...(chosen.people || []), ...tagged.people])], other = chosen.other || "";
+    const priority = chosen.priority === "P1" ? "P1" : typed.priority, waiting = L.waitingFor(chosen.waiting, lane, Boolean(people.length || other));
     const task = {
-      ...L.EMPTY_TASK, ...L.moveTo(isWaiting ? null : place, today()), title, priority, due, people: tagged.people,
-      waiting: waitingFor, waitingSince: waitingFor && today(), order: L.orderFor(priority, state.tasks), source: link || "",
+      ...L.EMPTY_TASK, ...L.moveTo(lane, today()), title, priority, due: typed.due || chosen.due || null, people, other,
+      waiting, waitingSince: waiting && today(), order: L.orderFor(priority, state.tasks), source: link || "",
     };
     state.tasks.push(task);
-    save({ message: "Added to " + (isWaiting ? "I am waiting on" : place), task, undo: () => change(task, REMOVED) }, () => writeNew(task), () => drop(task));
+    save({ message: "Added to " + (lane || "I am waiting on"), task, undo: () => change(task, REMOVED) }, () => writeNew(task, note.trim()), () => drop(task));
     return true;
   }
 
@@ -402,29 +406,30 @@ export function createStore(mcp, onChange, finishedBefore = []) {
     }
   }
 
-  async function addPerson(task, mention) {
+  // Someone in Notion, or else just the name. Nobody when it could be more than one person
+
+  async function personFor(mention) {
     try {
-      const name = mention.replace(/^@/, ""), user = await findPerson(name), live = current(task);
-      if (!live) return;
-      change(task, user ? withPeople(live, [user.id]) : { other: [live.other, name].filter(Boolean).join(", ") }, "Person added");
+      const name = mention.replace(/^@/, ""), user = await findPerson(name);
+      return user ? user.id : L.NAMED + name;
     } catch (error) {
       say(explain(error));
+      return null;
     }
   }
 
-  const onlyPeople = (everyone) => ({ people: everyone.filter((id) => !id.startsWith(L.NAMED)), other: everyone.filter((id) => id.startsWith(L.NAMED)).map((id) => id.slice(L.NAMED.length)).join(", ") });
-  const removePerson = (task, person) => change(task, onlyPeople(L.peopleOf(task).filter((other) => other !== person)), "Person removed");
+  async function addPerson(task, mention) {
+    const person = await personFor(mention), live = current(task);
+    if (person && live) change(task, L.asPeople([...new Set([...L.peopleOf(live), person])]), "Person added");
+  }
+
+  const removePerson = (task, person) => change(task, L.asPeople(L.peopleOf(task).filter((other) => other !== person)), "Person removed");
 
   async function changePerson(tasks, from, mention) {
-    try {
-      const name = mention.replace(/^@/, ""), user = await findPerson(name), to = user ? user.id : L.NAMED + name;
-      const live = tasks.map(current).filter(Boolean);
-      if (to === from || !live.length) return;
-      const swapped = (task) => onlyPeople([...new Set(L.peopleOf(task).map((person) => (person === from ? to : person)))]);
-      changeAll(live.map((task) => [task, swapped(task)]), "Person changed" + (live.length > 1 ? " on " + live.length + " tasks" : ""));
-    } catch (error) {
-      say(explain(error));
-    }
+    const to = await personFor(mention), live = tasks.map(current).filter(Boolean);
+    if (!to || to === from || !live.length) return;
+    const swapped = (task) => L.asPeople([...new Set(L.peopleOf(task).map((person) => (person === from ? to : person)))]);
+    changeAll(live.map((task) => [task, swapped(task)]), "Person changed" + (live.length > 1 ? " on " + live.length + " tasks" : ""));
   }
 
   // Suggestions
@@ -504,7 +509,7 @@ export function createStore(mcp, onChange, finishedBefore = []) {
   }
 
   return {
-    state, refresh, change, remove, add, rename, offerPeople, addPerson, removePerson, changePerson, answer, loadNotes, loadAllNotes, saveNotes, loadPhotos,
+    state, refresh, change, remove, add, rename, offerPeople, personFor, addPerson, removePerson, changePerson, answer, loadNotes, loadAllNotes, saveNotes, loadPhotos,
     idle: () => queue,
     undo, nextUndo, finished,
     finish: (task) => changeAll([[task, L.moveTo("Done", today())]], "Done", { lane: task.lane }),

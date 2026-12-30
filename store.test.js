@@ -116,6 +116,32 @@ test("moving a task to I am waiting on marks it as waiting, and undo reverses it
   assert.deepEqual([saved.Lane, saved.Waiting ?? null], ["Later", null]);
 });
 
+test("a new task is saved with everything chosen while writing it", async () => {
+  const { notion, store, find, row } = await open();
+  const options = { lane: "Later", priority: "P1", due: "2027-01-08", people: ["u2"], other: "Northwind", waiting: "I wait on them", note: "Ask for *both* rooms" };
+  assert.equal(await store.add("Book rooms @ana", "Next", options), true);
+  await store.idle();
+  const saved = row("Book rooms");
+  assert.deepEqual([saved.Lane, saved.Priority, saved["date:Due:start"], saved.People, saved["Other people"], saved.Waiting], ["Later", "P1", "2027-01-08", '["user://u2","user://u1"]', "Northwind", "I wait on them"]);
+  assert.equal(notion.notes[saved.url], "Ask for \\*both\\* rooms");
+  assert.equal(store.state.notes.get(find("Book rooms").url).text, "Ask for *both* rooms", "shows at once under the task");
+});
+
+test("a date typed in a new task wins over the one chosen under it", async () => {
+  const { store, row } = await open();
+  await store.add("Water plants today", "Later", { due: "2027-01-08" });
+  await store.idle();
+  assert.equal(row("Water plants")["date:Due:start"], localDate(new Date()));
+});
+
+test("a name for a new task is someone in Notion, or stays a name", async () => {
+  const { store } = await open();
+  assert.equal(await store.personFor("@Ana.Silva"), "u1");
+  assert.equal(await store.personFor("Northwind"), "name:Northwind");
+  assert.equal(await store.personFor("tom"), null);
+  assert.match(store.state.status, /Tom\.Hale/);
+});
+
 test("a task added to Ongoing is saved there", async () => {
   const { store, row } = await open();
   await store.add("Learn to weld", "Ongoing");

@@ -11,7 +11,7 @@ import { glideFrom, hideLine, isStill, placesIn, showGhost, showLine } from "./m
 setTheme(recall("theme"));
 setRain();
 const app = document.getElementById("app");
-const view = { open: null, justOpened: false, swap: null, person: null, search: "", drafts: {}, closed: recall("closed-lists"), arrived: null, choosing: false, step: null, checked: "" };
+const view = { open: null, justOpened: false, swap: null, person: null, search: "", drafts: {}, adding: null, justAdding: false, options: {}, closed: recall("closed-lists"), arrived: null, choosing: false, step: null, checked: "" };
 const VERBS = { New: "Add", "Looks done": "Mark done", Changed: "Update", "Gone quiet": "Accept" };
 const ICONS = {
   Today: "M8 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4", // Sun
@@ -224,6 +224,7 @@ function titleField(task) {
 function openTask(task) {
   if (!task.url) return; // Still being added to Notion
   view.open = task.url;
+  view.adding = null;
   view.justOpened = true;
   view.drafts.person = "";
   draw();
@@ -255,33 +256,36 @@ function dropOn(lane, onto, isBelow) {
   draw();
 }
 
-function details(task) {
-  const toggleButton = (label, on, onclick, className) => button(label, onclick, { "aria-pressed": String(on), className });
-  const moves = L.LANES.map((lane) => toggleButton(lane, task.lane === lane, () => { if (task.lane !== lane) store.move(task, lane); }));
-  if (task.waiting === L.ON_THEM) moves.push(toggleButton("Just waiting", !task.lane, () => { if (task.lane) store.move(task, null); }));
-  const must = task.priority === "P1";
-  moves.push(toggleButton("Must happen today", must, () => store.change(task, must ? { priority: "P2" } : { priority: "P1", order: L.orderFor("P1", store.state.tasks) }, must ? "No longer a must" : "Marked as a must"), "urgent"));
+// The same options for a saved task and for a new one. Only where a change goes is different
 
-  const waiting = el("select", { id: "waiting", onchange: (event) => store.setWaiting(task, event.target.value || null) },
+function details(task, edits = store) {
+  const toggleButton = (label, on, onclick, className) => button(label, onclick, { "aria-pressed": String(on), className });
+  const moves = L.LANES.map((lane) => toggleButton(lane, task.lane === lane, () => { if (task.lane !== lane) edits.move(task, lane); }));
+  if (task.waiting === L.ON_THEM) moves.push(toggleButton("Just waiting", !task.lane, () => { if (task.lane) edits.move(task, null); }));
+  const must = task.priority === "P1";
+  moves.push(toggleButton("Must happen today", must, () => edits.change(task, must ? { priority: "P2" } : { priority: "P1", order: L.orderFor("P1", store.state.tasks) }, must ? "No longer a must" : "Marked as a must"), "urgent"));
+
+  const waiting = el("select", { id: "waiting", onchange: (event) => edits.setWaiting(task, event.target.value || null) },
     [["", "Nobody is waiting"], [L.ON_ME, "They wait on me"], [L.ON_THEM, "I wait on them"]].map(([value, label]) => el("option", { value, ...(value === (task.waiting || "") ? { selected: "" } : {}) }, label)));
-  const due = dueField(task);
-  const people = L.peopleOf(task).map((person) => el("span", { className: "person-tag" }, button(fullName(person), () => startSwap(task.url, person), { "data-tip": "Change person", "aria-label": "Change " + fullName(person) }), button("×", () => store.removePerson(task, person), { "data-tip": "Remove person", "aria-label": "Remove " + fullName(person) })));
-  const addPerson = el("form", { onsubmit: (event) => { event.preventDefault(); const name = (view.drafts.person || "").trim(); if (name) { view.drafts.person = ""; draw(); store.addPerson(task, name); } } }, draftInput("person", "Add a person"));
+  const due = dueField(task, edits);
+  const people = L.peopleOf(task).map((person) => el("span", { className: "person-tag" }, task.url ? button(fullName(person), () => startSwap(task.url, person), { "data-tip": "Change person", "aria-label": "Change " + fullName(person) }) : fullName(person), button("×", () => edits.removePerson(task, person), { "data-tip": "Remove person", "aria-label": "Remove " + fullName(person) })));
+  const addPerson = el("form", { onsubmit: (event) => { event.preventDefault(); const name = (view.drafts.person || "").trim(); if (name) { view.drafts.person = ""; draw(); edits.addPerson(task, name); } } }, draftInput("person", "Add a person"));
   const page = L.safeLink(task.url);
 
   return el("div", { className: "details" },
     el("div", { className: "moves", role: "group", "aria-label": "Move or mark" }, moves),
     el("div", { className: "fields" }, waiting, el("label", {}, "Due", due)),
-    el("div", { className: "fields" }, people, addPerson), notesBox(task), noteFiles(task),
-    el("div", { className: "links" }, page ? el("a", { href: page, target: "_blank", rel: "noopener" }, "Open in Notion") : null));
+    el("div", { className: "fields" }, people, addPerson),
+    task.url ? [notesBox(task), noteFiles(task)] : newNote(task),
+    el("div", { className: "links" }, page ? el("a", { href: page, target: "_blank", rel: "noopener" }, "Open in Notion") : null, task.url ? null : button("Add task", () => addNew(task.place), { className: "yes" })));
 }
 
 // Saved on leaving the field, because each digit typed is already a date. Nothing is redrawn until then
 
-function dueField(task) {
+function dueField(task, edits) {
   const save = ({ target }) => {
     const day = target.value, isWhole = !target.validity.badInput && (!day || day >= "2000");
-    if (!drawing && isEdited(target) && isWhole) { remember(target); store.change(task, { due: day || null }, "Due date saved"); }
+    if (!drawing && isEdited(target) && isWhole) { remember(target); edits.change(task, { due: day || null }, "Due date saved"); }
     if (stale) draw();
   };
   return remember(el("input", { id: "due", type: "date", value: (task.due || "").slice(0, 10), onblur: save, onkeydown: (event) => { if (event.key === "Enter") event.target.blur(); } }));
@@ -305,21 +309,71 @@ function lineIcon(name) {
 
 const draftInput = (key, placeholder, label = placeholder) => el("input", { id: "draft-" + key, "data-people": ["person", "swap"].includes(key) ? "whole" : "mention", "aria-label": label, placeholder, autocomplete: "off", value: view.drafts[key] || "", oninput: (event) => { view.drafts[key] = event.target.value; } });
 
-// The line stays quiet until it is used: the hint about names shows only while the cursor is in it
+// A new task. Its line stays quiet until it is used: then the hint about names and all the options show.
+// What is chosen is kept with the text until the task is added
+
+function newTask(place) {
+  const isWaiting = place === "waiting", task = { ...L.EMPTY_TASK, lane: isWaiting ? null : place, waiting: isWaiting ? L.ON_THEM : undefined, ...view.options[place], place };
+  const isTagged = L.mentionsIn(view.drafts[place] || "").some((name) => L.matchPeople(name, [...store.state.users.values()]).length);
+  return { ...task, waiting: L.waitingFor(task.waiting, task.lane, isTagged || L.peopleOf(task).length > 0) };
+}
+
+const choose = ({ place }, fields) => { view.options[place] = { ...view.options[place], ...fields }; draw(); };
+const newEdits = {
+  change: choose,
+  move: (task, lane) => choose(task, { lane }),
+  setWaiting: (task, waiting) => choose(task, { waiting }),
+  removePerson: (task, person) => choose(task, L.asPeople(L.peopleOf(task).filter((other) => other !== person))),
+  addPerson: async ({ place }, name) => {
+    const person = await store.personFor(name);
+    if (person) choose({ place }, L.asPeople([...new Set([...L.peopleOf(newTask(place)), person])]));
+    return Boolean(person);
+  },
+};
+
+const newNote = ({ place }) => el("textarea", { id: "notes", "aria-label": "Notes", rows: "2", placeholder: "Write a note", value: view.options[place]?.note || "", oninput: (event) => { view.options[place] = { ...view.options[place], note: event.target.value }; } });
+
+async function addNew(place) {
+  const text = view.drafts[place] || "", name = (view.drafts.person || "").trim(), line = () => document.getElementById("draft-" + place);
+  if (!text.trim()) return line()?.focus();
+  if (name && !(await newEdits.addPerson({ place }, name))) return;
+  const options = view.options[place];
+  view.drafts[place] = view.drafts.person = "";
+  delete view.options[place];
+  draw();
+  line()?.focus();
+  if (!(await store.add(text, place, options))) {
+    view.drafts[place] = (text + " " + view.drafts[place]).trim();
+    view.options[place] = { ...options, ...view.options[place] };
+  }
+  view.justAdding = view.adding === place;
+  draw();
+}
+
+function startAdding(place) {
+  if (view.adding === place) return;
+  view.adding = place;
+  view.justAdding = true;
+  view.open = null;
+  view.drafts.person = "";
+  draw();
+}
+
+function stopAdding() {
+  if (!view.adding) return;
+  if (document.activeElement.closest(".new")) document.activeElement.blur();
+  view.adding = null;
+  draw();
+}
 
 function addLine(place, label) {
-  const field = draftInput(place, "New task", "New task in " + label);
-  field.onfocus = () => { field.placeholder = "New task, @name to tag"; };
+  const field = draftInput(place, "New task", "New task in " + label), keepText = field.oninput;
+  field.onfocus = () => { field.placeholder = "New task, @name to tag"; startAdding(place); };
   field.onblur = () => { field.placeholder = "New task"; };
-  return el("form", { className: "add", "data-move": "add " + place, onsubmit: async (event) => {
-    event.preventDefault();
-    const text = view.drafts[place] || "";
-    if (!text.trim()) return;
-    view.drafts[place] = "";
-    draw();
-    if (!(await store.add(text, place))) view.drafts[place] = (text + " " + view.drafts[place]).trim();
-    draw();
-  } }, field);
+  field.oninput = (event) => { keepText(event); startAdding(place); const waiting = document.getElementById("waiting"); if (waiting) waiting.value = newTask(place).waiting || ""; };
+  return el("div", { className: "new", "data-move": "add " + place },
+    el("form", { className: "add", onsubmit: (event) => { event.preventDefault(); addNew(place); } }, field),
+    view.adding === place ? details(newTask(place), newEdits) : null);
 }
 
 const block = ({ person, tasks }, lane) => el("div", { className: "block" + (person ? " grouped" : ""), "data-block": "" },
@@ -481,6 +535,8 @@ function draw() {
     view.swap.justOpened = false;
   }
   view.justOpened = false;
+  if (view.justAdding) app.querySelector(".new .details")?.scrollIntoView({ block: "nearest", behavior: isStill() ? "auto" : "smooth" });
+  view.justAdding = false;
   if (view.arrived?.isNew) app.querySelector(".arrived")?.scrollIntoView({ block: "nearest", behavior: isStill() ? "auto" : "smooth" });
   glideFrom(before, app, view.arrived?.isNew ? view.arrived.url : null);
   if (view.arrived) view.arrived.isNew = false;
@@ -500,7 +556,7 @@ function keepFinished() {
 
 // A redraw between press and release would lose the click, so it waits
 
-addEventListener("pointerdown", (event) => { pressing = true; pressedOutside = !event.target.closest(".task, #people-list"); }, true);
+addEventListener("pointerdown", (event) => { pressing = true; pressedOutside = !event.target.closest(".task, .new, #people-list"); }, true);
 for (const name of ["pointerup", "pointercancel"]) addEventListener(name, () => setTimeout(() => { pressing = false; if (stale) draw(); }, 60), true);
 
 // So does one in the middle of an accented letter
@@ -510,12 +566,12 @@ addEventListener("compositionend", () => { composing = false; if (stale) draw();
 
 addEventListener("click", ({ target }) => {
   if (view.choosing && !target.closest(".themes")) { view.choosing = false; draw(); }
-  if (pressedOutside) closeTask();
+  if (pressedOutside) { closeTask(); stopAdding(); }
   pressedOutside = false;
 });
 
 addEventListener("keydown", (event) => {
-  if (event.key === "Escape") { closeTask(); if (view.choosing) { view.choosing = false; draw(); } }
+  if (event.key === "Escape") { closeTask(); stopAdding(); if (view.choosing) { view.choosing = false; draw(); } }
   if (!store || event.altKey || event.target.closest?.("input, textarea, select")) return;
   if ((event.metaKey || event.ctrlKey) && event.key === "z" && !event.shiftKey) { event.preventDefault(); undo(); }
   if (event.metaKey || event.ctrlKey) return;
@@ -529,6 +585,7 @@ const update = (again) => store.refresh(again).then(() => Promise.all([store.loa
 
 async function start(saved) {
   Object.assign(view.drafts, saved?.drafts);
+  Object.assign(view.options, saved?.options);
   app.textContent = "Connecting to Notion";
   const mcp = window.claude ? await window.claude.use("mcp") : null;
   if (!mcp) { app.textContent = "This page can't reach Notion here. Open it in Claude while signed in. Your tasks are safe in Notion."; return; }
@@ -543,7 +600,7 @@ async function start(saved) {
   document.addEventListener("visibilitychange", () => { if (!document.hidden) update(true); });
 }
 
-window.claude?.hot?.snapshot?.(() => ({ drafts: view.drafts }));
+window.claude?.hot?.snapshot?.(() => ({ drafts: view.drafts, options: view.options }));
 if (window.claude?.hot?.ready) window.claude.hot.ready(start);
 else start(window.claude?.hot?.data);
 
