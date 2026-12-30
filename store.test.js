@@ -843,3 +843,13 @@ test("an undo that Notion refuses for good does not block the ones before it", a
   assert.match(store.state.status, /That page is gone/);
   assert.equal(store.nextUndo().task.title, "Share the test set");
 });
+
+test("a Slack app link typed in a note is saved as its web link", async () => {
+  const { notion, store, find } = await open();
+  const task = find("Budget request"), app = "slackMessage://example.slack.com/C0123ABCD/1798475520.426199/1798475520.426199", web = "https://example.slack.com/archives/C0123ABCD/p1798475520426199";
+  await store.loadNotes(task);
+  store.saveNotes(task, app);
+  await store.add("New one", "Next", { note: app });
+  await store.idle();
+  assert.deepEqual([notion.notes[task.url], store.state.notes.get(task.url).text, notion.notes[find("New one").url], store.state.notes.get(find("New one").url).text], [web, web, web, web]);
+});

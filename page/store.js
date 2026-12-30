@@ -382,7 +382,7 @@ export function createStore(mcp, onChange, finishedBefore = []) {
       waiting, waitingSince: waiting && today(), order: L.orderFor(priority, state.tasks), source: link || "",
     };
     state.tasks.push(task);
-    save({ message: "Added to " + (lane || "I am waiting on"), task, undo: () => change(task, REMOVED) }, () => writeNew(task, note.trim()), () => drop(task));
+    save({ message: "Added to " + (lane || "I am waiting on"), task, undo: () => change(task, REMOVED) }, () => writeNew(task, L.webLinks(note.trim())), () => drop(task));
     return true;
   }
 
@@ -502,8 +502,8 @@ export function createStore(mcp, onChange, finishedBefore = []) {
     return noteQueue;
   }
 
-  function saveNotes(task, text, message = "Note saved") {
-    const before = state.notes.get(task.url);
+  function saveNotes(task, typed, message = "Note saved") {
+    const text = L.webLinks(typed), before = state.notes.get(task.url);
     state.notes.set(task.url, { ...before, text });
     save({ message, task, undo: () => saveNotes(task, before.text) }, () => call("notion-update-page", { page_id: task.url, command: "replace_content", new_str: L.toMarkdown(text), allow_async: false }), () => state.notes.set(task.url, before));
   }

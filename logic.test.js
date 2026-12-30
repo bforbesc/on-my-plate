@@ -352,3 +352,16 @@ test("people on a new task wait on me, unless something else was chosen", () => 
   assert.equal(L.waitingFor(null, "Next", true), null);
   assert.equal(L.waitingFor(L.ON_THEM, "Next", false), L.ON_THEM);
 });
+
+test("a link in the Slack app's own form becomes the web link to that message", () => {
+  const app = "slackMessage://example.slack.com/C0123ABCD/1798475520.426199/1798475520.426199", web = "https://example.slack.com/archives/C0123ABCD/p1798475520426199";
+  assert.deepEqual(L.readNotes("<content>\n[" + app + "](" + app + ")\n</content>"), { text: web, editable: true });
+  assert.deepEqual(L.takeLink("Update the chart " + app), { text: "Update the chart", link: web });
+  assert.equal(L.linkedFile(web).id, "C0123ABCD 1798475520.426199");
+});
+
+test("a reply in a Slack thread keeps its thread, whichever of the two comes first", () => {
+  const web = "https://example.slack.com/archives/C0123ABCD/p1798475600000100?thread_ts=1798475520.426199&cid=C0123ABCD";
+  assert.equal(L.webLinks("slackMessage://example.slack.com/C0123ABCD/1798475600.000100/1798475520.426199"), web);
+  assert.equal(L.webLinks("slackMessage://example.slack.com/C0123ABCD/1798475520.426199/1798475600.000100"), web);
+});

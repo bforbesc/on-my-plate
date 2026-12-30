@@ -26,7 +26,14 @@ export function toMarkdown(text) {
   return escaped.replace(CHECKBOX, "$1[$2]");
 }
 
-const simplify = (markdown) => markdown
+// The Slack app copies links in a form only it can open. A reply is always later than the message its thread began with
+
+export const webLinks = (text) => text.replace(/slackMessage:\/\/([\w-]+\.slack\.com)\/(\w+)\/(\d{10}\.\d{6})\/(\d{10}\.\d{6})/gi, (link, site, channel, ...times) => {
+  const [thread, message] = times.slice(0, 2).sort();
+  return "https://" + site + "/archives/" + channel + "/p" + message.replace(".", "") + (thread === message ? "" : "?thread_ts=" + thread + "&cid=" + channel);
+});
+
+const simplify = (markdown) => webLinks(markdown)
   .replace(/<br\s*\/?>/g, "\n")
   .replace(/<mention url="([^"]+)"[^>]*>[^<]*<\/mention>/g, "$1")
   .replace(/\[(https?:\/\/[^\]]+)\]\(([^)]+)\)/g, (link, label, url) => (label.replace(/\\/g, "") === url ? url : link));
@@ -353,8 +360,8 @@ export const linksIn = (text) => text.match(/https:\/\/[^\s<>"]+/g) || [];
 
 export const withoutLink = (text, link) => text.replace(/[ \t]*(https:\/\/[^\s<>]+)/g, (found, url) => (url === link ? "" : found));
 
-export function takeLink(text) {
-  const link = linksIn(text)[0] || null;
+export function takeLink(typed) {
+  const text = webLinks(typed), link = linksIn(text)[0] || null;
   return { text: link ? text.replace(link, "").replace(/\s+/g, " ").trim() : text, link };
 }
 
