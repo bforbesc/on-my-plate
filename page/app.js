@@ -5,9 +5,11 @@ import { sweep } from "./sweep.js";
 import { startTagging, placeList } from "./tagging.js";
 import { startTips } from "./tips.js";
 import { THEMES, colour, currentTheme, setTheme } from "./themes.js";
+import { setRain } from "./rain.js";
 import { glideFrom, hideLine, isStill, placesIn, showGhost, showLine } from "./motion.js";
 
 setTheme(recall("theme"));
+setRain();
 const app = document.getElementById("app");
 const view = { open: null, justOpened: false, swap: null, person: null, search: "", drafts: {}, closed: recall("closed-lists"), arrived: null, choosing: false, step: null, checked: "" };
 const VERBS = { New: "Add", "Looks done": "Mark done", Changed: "Update", "Gone quiet": "Accept" };
@@ -325,7 +327,7 @@ const block = ({ person, tasks }, lane) => el("div", { className: "block" + (per
   person ? swapField(lane, person, tasks) : null,
   tasks.map((task) => card(task, { grouped: Boolean(person) })));
 
-const heading = (name, count) => el("div", { className: "heading", "data-move": name }, el("h2", {}, lineIcon(name), name), el("span", {}, String(count)));
+const heading = (name, count) => el("div", { className: "heading", "data-move": name }, el("h2", {}, lineIcon(name), name), count === undefined ? null : el("span", {}, String(count)));
 
 // A search opens every list, so nothing it finds stays hidden. A closed one still says what is late or due
 
@@ -363,10 +365,9 @@ const dropZone = (lane) => ({
 
 function laneSection(lane, tasks) {
   const main = lane === "Today", mine = L.inLane(tasks, lane), props = { className: "lane" + (main ? " main" : ""), ...dropZone(lane) };
-  const done = store.state.tasks.filter((task) => task.lane === "Done" && task.doneOn?.slice(0, 10) === today()).length;
   const blocks = el("div", { className: "blocks" }, main && !mine.length ? el("p", { className: "empty" }, "Nothing on your plate today") : null, L.groupTasks(mine).map((group) => block(group, lane)), addLine(lane, lane));
   if (["Later", "Ongoing"].includes(lane)) return foldingList(lane, mine.length, mine, props, blocks);
-  return el("section", { "aria-label": lane, ...props }, heading(lane, main ? mine.filter((task) => !task.leftAt).length + " to do, " + done + " done" : mine.length), blocks);
+  return el("section", { "aria-label": lane, ...props }, heading(lane, main ? undefined : mine.length), blocks);
 }
 
 function personRow(place, { person, tasks, since }) {
@@ -406,6 +407,7 @@ const iconButton = (icon, label, tip, onclick, props = {}) => button(lineIcon(ic
 
 function chooseTheme(id) {
   setTheme(id);
+  setRain();
   keep("theme", id);
   icon = drawIcon();
   view.choosing = false;
@@ -547,13 +549,13 @@ else start(window.claude?.hot?.data);
 
 // The icon, in the header and when installed as a desktop app: a plate with one thing on it, between a fork and a knife
 
-function drawIcon(paint = colour) {
+function drawIcon(paint = (name) => (name === "ground" ? "transparent" : colour(name))) {
   const canvas = el("canvas", { width: 256, height: 256 }), pen = canvas.getContext("2d");
   const shape = (colour, x, y, width, height, radius) => { pen.fillStyle = colour; pen.beginPath(); pen.roundRect(x, y, width, height, radius); pen.fill(); };
   const disc = (colour, radius) => shape(colour, 128 - radius, 128 - radius, radius * 2, radius * 2, radius);
   const ink = paint("ink");
   shape(paint("ground"), 20, 20, 216, 216, 48);
-  disc(ink, 58);
+  disc(paint("rim"), 58);
   disc(paint("card"), 51);
   disc(paint("line"), 38);
   disc(paint("card"), 34);
@@ -566,4 +568,4 @@ function drawIcon(paint = colour) {
   return canvas.toDataURL("image/png");
 }
 
-window.claude?.use("desktop").then((desktop) => desktop?.app?.dock.setIcon(drawIcon((name) => ({ ink: "#1d1d1b", ground: "#fafaf8", card: "#ffffff", line: "#dcdcd6", must: "#d3381c" })[name]))).catch(console.error);
+window.claude?.use("desktop").then((desktop) => desktop?.app?.dock.setIcon(drawIcon((name) => ({ ink: "#1d1d1b", rim: "#1d1d1b", ground: "#fafaf8", card: "#ffffff", line: "#dcdcd6", must: "#d3381c" })[name]))).catch(console.error);

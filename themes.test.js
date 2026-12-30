@@ -26,15 +26,30 @@ test("there are four themes, and each sets the same colours", () => {
   for (const { id } of THEMES) assert.deepEqual(Object.keys(coloursOf(id)).sort(), names, id);
 });
 
+test("each theme sets the same shapes and fonts", () => {
+  const settings = (theme) => [...css.match(new RegExp("\\[data-theme=" + theme + "\\] \\{([^}]*)\\}"))[1].matchAll(/--([\w-]+):/g)].map(([, name]) => name).sort();
+  for (const name of ["tick-shape", "seal-shape", "face-shape", "chip-shape", "box-shape", "title-size", "title-weight", "rim"]) assert.ok(settings("light").includes(name), name);
+  for (const { id } of THEMES) assert.deepEqual(settings(id), settings("light"), id);
+});
+
 test("text is readable in every theme", () => {
   for (const { id } of THEMES) {
     const c = coloursOf(id), pairs = [
       ...["ground", "card", "hover", "glow"].flatMap((back) => [["ink", back, 4.5], ["soft", back, 4.5]]),
       ...["ground", "card"].flatMap((back) => [["soon", back, 4.5], ["must", back, 4.5], ["faint", back, 3], ["edge", back, 3]]),
-      ["on-accent", "must", 4.5], ["on-today", "today", 4.5], ...[1, 2, 3, 4, 5].map((n) => ["face-ink", "face-" + n, 4.5]),
+      ["ink", "line", 4.5], ["ground", "rim", 4.5], ["on-accent", "must", 4.5], ["on-today", "today", 4.5], ...[1, 2, 3, 4, 5].map((n) => ["face-ink", "face-" + n, 4.5]),
     ];
     for (const [text, back, least] of pairs) assert.ok(contrast(c[text], c[back]) >= least, `${id}: ${text} on ${back} is ${contrast(c[text], c[back]).toFixed(2)}, needs ${least}`);
   }
+});
+
+test("text stays readable over the falling signs of Matrix, which have the colour of the lines", () => {
+  const { soft, line } = coloursOf("matrix");
+  assert.ok(contrast(soft, line) >= 4.5);
+});
+
+test("Today shows no count of tasks to do and done", async () => {
+  assert.ok(!(await readFile(new URL("page/app.js", import.meta.url), "utf8")).includes(" to do, "));
 });
 
 test("colours are written only in the themes, so none is missed", () => {
