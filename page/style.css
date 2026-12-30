@@ -220,6 +220,8 @@ form { display: flex; align-items: center; gap: 14px; }
 .new .details { scroll-margin-bottom: 20px; }
 form.add::before { content: "+"; flex: none; width: 23px; text-align: center; font-size: 18px; font-weight: 300; line-height: 1; color: var(--faint); }
 form.add input { flex: 1; height: 44px; padding: 0; border: 0; background: transparent; font-size: 14px; }
+form.add input:not(:placeholder-shown) { font-size: 16px; }
+.main form.add input:not(:placeholder-shown) { font-size: 18px; }
 form.add ::placeholder { color: var(--faint); }
 form.add:is(:hover, :focus-within)::before, form.add:is(:hover, :focus-within) ::placeholder { color: var(--soft); }
 

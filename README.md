@@ -26,7 +26,7 @@ Type it the way you would say it, then press Enter:
 
 That makes a task called "Send the slides", tags Ana and sets it for Friday. "today" and "tomorrow" work too.
 
-Or fill it in: while you type, the list, date, people and a note show under the line, in every list.
+Or fill it in: while you type, the list, date, people and a note show under the line, in every list. Clicking away saves the task too.
 
 ## Get your own
 

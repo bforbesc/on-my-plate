@@ -223,8 +223,8 @@ function titleField(task) {
 
 function openTask(task) {
   if (!task.url) return; // Still being added to Notion
+  stopAdding();
   view.open = task.url;
-  view.adding = null;
   view.justOpened = true;
   view.drafts.person = "";
   draw();
@@ -310,15 +310,18 @@ function lineIcon(name) {
 const draftInput = (key, placeholder, label = placeholder) => el("input", { id: "draft-" + key, "data-people": ["person", "swap"].includes(key) ? "whole" : "mention", "aria-label": label, placeholder, autocomplete: "off", value: view.drafts[key] || "", oninput: (event) => { view.drafts[key] = event.target.value; } });
 
 // A new task. Its line stays quiet until it is used: then the hint about names and all the options show.
-// What is chosen is kept with the text until the task is added
+// Leaving it saves what was typed, like any other field, so nothing stays behind looking like a task
+
+const chosen = (place) => ({ ...(place === "waiting" ? { lane: null, waiting: L.ON_THEM } : { lane: place }), ...view.options[place] });
 
 function newTask(place) {
-  const isWaiting = place === "waiting", task = { ...L.EMPTY_TASK, lane: isWaiting ? null : place, waiting: isWaiting ? L.ON_THEM : undefined, ...view.options[place], place };
+  const task = { ...L.EMPTY_TASK, waiting: undefined, ...chosen(place), place };
   const isTagged = L.mentionsIn(view.drafts[place] || "").some((name) => L.matchPeople(name, [...store.state.users.values()]).length);
   return { ...task, waiting: L.waitingFor(task.waiting, task.lane, isTagged || L.peopleOf(task).length > 0) };
 }
 
 const choose = ({ place }, fields) => { view.options[place] = { ...view.options[place], ...fields }; draw(); };
+const withPerson = (task, person) => L.asPeople([...new Set([...L.peopleOf(task), person])]);
 const newEdits = {
   change: choose,
   move: (task, lane) => choose(task, { lane }),
@@ -326,44 +329,47 @@ const newEdits = {
   removePerson: (task, person) => choose(task, L.asPeople(L.peopleOf(task).filter((other) => other !== person))),
   addPerson: async ({ place }, name) => {
     const person = await store.personFor(name);
-    if (person) choose({ place }, L.asPeople([...new Set([...L.peopleOf(newTask(place)), person])]));
-    return Boolean(person);
+    if (person) choose({ place }, withPerson(newTask(place), person));
   },
 };
 
 const newNote = ({ place }) => el("textarea", { id: "notes", "aria-label": "Notes", rows: "2", placeholder: "Write a note", value: view.options[place]?.note || "", oninput: (event) => { view.options[place] = { ...view.options[place], note: event.target.value }; } });
 
-async function addNew(place) {
-  const text = view.drafts[place] || "", name = (view.drafts.person || "").trim(), line = () => document.getElementById("draft-" + place);
-  if (!text.trim()) return line()?.focus();
-  if (name && !(await newEdits.addPerson({ place }, name))) return;
-  const options = view.options[place];
+async function addNew(place, isLeaving = false) {
+  const text = view.drafts[place] || "", name = (view.drafts.person || "").trim(), options = chosen(place), line = () => document.getElementById("draft-" + place);
+  if (!text.trim()) return isLeaving ? draw() : line()?.focus();
   view.drafts[place] = view.drafts.person = "";
   delete view.options[place];
   draw();
-  line()?.focus();
-  if (!(await store.add(text, place, options))) {
+  if (!isLeaving) line()?.focus();
+  const person = name && await store.personFor(name);
+  if (person) Object.assign(options, withPerson({ ...L.EMPTY_TASK, ...options }, person));
+  const isAdded = (person || !name) && await store.add(text, place, options);
+  if (!isAdded) {
     view.drafts[place] = (text + " " + view.drafts[place]).trim();
     view.options[place] = { ...options, ...view.options[place] };
+    if (!view.adding && !view.open) view.adding = place;
+    if (!person && view.adding === place) view.drafts.person ||= name;
   }
   view.justAdding = view.adding === place;
   draw();
 }
 
 function startAdding(place) {
-  if (view.adding === place) return;
+  const left = view.adding;
+  if (left === place) return;
   view.adding = place;
   view.justAdding = true;
   view.open = null;
+  if (left) addNew(left, true);
   view.drafts.person = "";
   draw();
 }
 
 function stopAdding() {
-  if (!view.adding) return;
-  if (document.activeElement.closest(".new")) document.activeElement.blur();
+  const left = view.adding;
   view.adding = null;
-  draw();
+  if (left) addNew(left, true);
 }
 
 function addLine(place, label) {
@@ -571,7 +577,7 @@ addEventListener("click", ({ target }) => {
 });
 
 addEventListener("keydown", (event) => {
-  if (event.key === "Escape") { closeTask(); stopAdding(); if (view.choosing) { view.choosing = false; draw(); } }
+  if (event.key === "Escape") { if (document.activeElement.closest(".new")) document.activeElement.blur(); closeTask(); stopAdding(); if (view.choosing) { view.choosing = false; draw(); } }
   if (!store || event.altKey || event.target.closest?.("input, textarea, select")) return;
   if ((event.metaKey || event.ctrlKey) && event.key === "z" && !event.shiftKey) { event.preventDefault(); undo(); }
   if (event.metaKey || event.ctrlKey) return;
@@ -586,6 +592,7 @@ const update = (again) => store.refresh(again).then(() => Promise.all([store.loa
 async function start(saved) {
   Object.assign(view.drafts, saved?.drafts);
   Object.assign(view.options, saved?.options);
+  view.adding = [...L.LANES, "waiting"].find((place) => view.drafts[place]?.trim()) || null;
   app.textContent = "Connecting to Notion";
   const mcp = window.claude ? await window.claude.use("mcp") : null;
   if (!mcp) { app.textContent = "This page can't reach Notion here. Open it in Claude while signed in. Your tasks are safe in Notion."; return; }
