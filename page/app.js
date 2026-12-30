@@ -4,11 +4,12 @@ import { createStore } from "./store.js";
 import { sweep } from "./sweep.js";
 import { startTagging, placeList } from "./tagging.js";
 import { startTips } from "./tips.js";
+import { THEMES, colour, currentTheme, setTheme } from "./themes.js";
 import { glideFrom, hideLine, isStill, placesIn, showGhost, showLine } from "./motion.js";
 
+setTheme(recall("theme"));
 const app = document.getElementById("app");
-const view = { open: null, justOpened: false, swap: null, person: null, search: "", drafts: {}, closed: recall("closed-lists"), arrived: null, step: null, checked: "" };
-const COLOURS = ["#ecdcb8", "#cbd8df", "#e6cdc3", "#d5dec6", "#d6d0e0"];
+const view = { open: null, justOpened: false, swap: null, person: null, search: "", drafts: {}, closed: recall("closed-lists"), arrived: null, choosing: false, step: null, checked: "" };
 const VERBS = { New: "Add", "Looks done": "Mark done", Changed: "Update", "Gone quiet": "Accept" };
 const ICONS = {
   Today: "M8 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4", // Sun
@@ -20,6 +21,8 @@ const ICONS = {
   "No list yet": "M3 13h5l2 3h4l2-3h5M6 5h12l3 8v6H3v-6z", // Tray
   Drag: "M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01", // Six dots
   Undo: "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3", // Arrow back
+  Theme: "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 3v18M12 7.5l6.5-1M12 12h9M12 16.5l6.5 1", // Circle, half shaded
+  Late: "M12 8v5M12 16.5h.01M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0", // Exclamation mark
   Search: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0M16 16l5 5", // Magnifier
   Check: "M3 5.5h18v13H3zM3.5 6.5L12 13l8.5-6.5", // Envelope
   Refresh: "M19.9 11a8 8 0 1 0-2.2 6.7M20 5v6h-6", // Turning arrow
@@ -59,7 +62,7 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 const button = (label, onclick, props = {}) => el("button", { type: "button", onclick, ...props }, label);
-const ICON = drawIcon();
+let icon = drawIcon();
 
 // Finishing is saved at once, but the task stays a moment in its place, ticked, before it goes
 
@@ -134,10 +137,10 @@ function swapField(place, person, tasks) {
 
 function face(person, place) {
   const initials = fullName(person).split(" ").filter(Boolean).slice(0, 2).map((word) => word[0].toUpperCase()).join("");
-  const colour = COLOURS[[...person].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % COLOURS.length];
+  const shade = [...person].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % 5 + 1;
   const photo = store.state.photos.get(fullName(person));
   const inside = photo ? el("img", { src: photo, alt: "", draggable: false, decoding: "sync" }) : initials;
-  return button(inside, () => startSwap(place, person), { className: "face", style: "background:" + colour, "data-tip": "Change " + fullName(person), "aria-label": "Change " + fullName(person) });
+  return button(inside, () => startSwap(place, person), { className: "face", style: "background: var(--face-" + shade + ")", "data-tip": "Change " + fullName(person), "aria-label": "Change " + fullName(person) });
 }
 
 const isOpened = (task) => Boolean(task.url) && view.open === task.url;
@@ -146,11 +149,14 @@ const matchesSearch = (task) => [task.title, ...L.peopleOf(task).map(fullName)].
 
 // One task
 
+const dueTag = (state, words) => el("span", { className: "due " + state }, ["late", "today"].includes(state) ? lineIcon("Late") : null, words);
+
 function card(task, { grouped = false } = {}) {
   const isOpen = isOpened(task), must = task.priority === "P1";
   const faces = L.peopleOf(task).slice(grouped ? 1 : 0).map((person) => face(person, task.url));
   const waitingNote = task.waiting === L.ON_THEM && task.lane ? "Waiting for a reply" : "";
-  const note = [L.subtitle(task, today()), waitingNote].filter(Boolean).join(", ");
+  const words = [L.subtitle(task, today()), waitingNote].filter(Boolean).join(", "), due = L.dueSign(task, today());
+  const note = due || words ? el("small", {}, due ? dueTag(due.state, due.words) : null, words) : null;
   const isArriving = task.url && view.arrived?.url === task.url && Date.now() - view.arrived.at < ARRIVE_TIME;
   const since = task.leftAt || (isArriving ? view.arrived.at : null); // A redraw goes on with the animation instead of starting it again
   const node = el("article", {
@@ -162,8 +168,8 @@ function card(task, { grouped = false } = {}) {
   el("div", { className: "row" },
     isOpen ? null : el("span", { className: "grip", "data-tip": "Drag to reorder" }, lineIcon("Drag")),
     button("", () => finish(task), { className: "tick", "data-tip": "Mark done", "aria-label": "Mark done: " + task.title + (must ? ", must happen today" : "") }),
-    isOpen ? el("div", { className: "title" }, titleField(task), note ? el("small", {}, note) : null)
-      : button([task.title || "Untitled", note ? el("small", {}, note) : null], () => openTask(task), { className: "title", "aria-expanded": "false" }),
+    isOpen ? el("div", { className: "title" }, titleField(task), note)
+      : button([task.title || "Untitled", note], () => openTask(task), { className: "title", "aria-expanded": "false" }),
     faces.length ? el("span", { className: "faces" }, faces) : null,
     button("×", () => { if (isOpen) view.open = null; store.remove(task); }, { className: "delete", "data-tip": "Delete task", "aria-label": "Delete: " + task.title })),
   L.peopleOf(task).map((person) => swapField(task.url, person, [task])),
@@ -321,11 +327,11 @@ const block = ({ person, tasks }, lane) => el("div", { className: "block" + (per
 
 const heading = (name, count) => el("div", { className: "heading", "data-move": name }, el("h2", {}, lineIcon(name), name), el("span", {}, String(count)));
 
-// A search opens every list, so nothing it finds stays hidden
+// A search opens every list, so nothing it finds stays hidden. A closed one still says what is late or due
 
-function foldingList(name, count, props, ...content) {
+function foldingList(name, count, tasks, props, ...content) {
   const isClosed = view.closed.includes(name) && !view.search;
-  const toggle = button([lineIcon(name), name, el("span", {}, String(count))], () => toggleList(name), { id: "toggle-" + name.replaceAll(" ", "-"), className: "fold", "data-tip": isClosed ? "Show list" : "Hide list", "aria-expanded": String(!isClosed) });
+  const toggle = button([lineIcon(name), name, el("span", {}, String(count)), isClosed ? el("span", { className: "signals" }, L.dueCounts(tasks.filter((task) => !task.leftAt), today()).map(([state, words]) => dueTag(state, words))) : ""], () => toggleList(name), { id: "toggle-" + name.replaceAll(" ", "-"), className: "fold", "data-tip": isClosed ? "Show list" : "Hide list", "aria-expanded": String(!isClosed) });
   return el("section", { "aria-label": name, ...props }, el("div", { className: "heading", "data-move": name }, el("h2", {}, toggle)), ...(isClosed ? [] : content));
 }
 
@@ -359,7 +365,7 @@ function laneSection(lane, tasks) {
   const main = lane === "Today", mine = L.inLane(tasks, lane), props = { className: "lane" + (main ? " main" : ""), ...dropZone(lane) };
   const done = store.state.tasks.filter((task) => task.lane === "Done" && task.doneOn?.slice(0, 10) === today()).length;
   const blocks = el("div", { className: "blocks" }, main && !mine.length ? el("p", { className: "empty" }, "Nothing on your plate today") : null, L.groupTasks(mine).map((group) => block(group, lane)), addLine(lane, lane));
-  if (["Later", "Ongoing"].includes(lane)) return foldingList(lane, mine.length, props, blocks);
+  if (["Later", "Ongoing"].includes(lane)) return foldingList(lane, mine.length, mine, props, blocks);
   return el("section", { "aria-label": lane, ...props }, heading(lane, main ? mine.filter((task) => !task.leftAt).length + " to do, " + done + " done" : mine.length), blocks);
 }
 
@@ -372,10 +378,11 @@ function personRow(place, { person, tasks, since }) {
 function peopleColumn(tasks) {
   const onMe = L.waitingOnMe(tasks), onThem = L.iWaitOn(tasks);
   return el("aside", { className: "column people", "aria-label": "People" },
-    foldingList("I am waiting on", onThem.reduce((sum, row) => sum + row.tasks.length, 0), dropZone(null),
+    foldingList("I am waiting on", onThem.reduce((sum, row) => sum + row.tasks.length, 0), onThem.flatMap((row) => row.tasks), dropZone(null),
       onThem.map((row) => el("div", { "data-block": "" }, row.person ? personRow("waiting", row) : null, el("div", { className: row.person ? "owed" : "" }, row.tasks.map((task) => card(task, { grouped: true }))))),
       addLine("waiting", "I am waiting on")),
-    foldingList("Waiting on me", tasks.filter((task) => task.waiting === L.ON_ME && task.lane !== "Done" && L.peopleOf(task).length).length, {},
+    foldingList("Waiting on me", tasks.filter((task) => task.waiting === L.ON_ME && task.lane !== "Done" && L.peopleOf(task).length).length, [], {}, // Its tasks show their dates in the other lists
+
       onMe.length ? onMe.flatMap((row) => personRow("me", row)) : el("p", { className: "empty" }, "Nobody")));
 }
 
@@ -395,6 +402,23 @@ async function check() {
 }
 
 const iconButton = (icon, label, tip, onclick, props = {}) => button(lineIcon(icon), onclick, { className: "icon", "data-tip": tip, "aria-label": label, ...props });
+// The menu shows each theme in its own colours. The desktop icon stays the same in all of them
+
+function chooseTheme(id) {
+  setTheme(id);
+  keep("theme", id);
+  icon = drawIcon();
+  view.choosing = false;
+  draw();
+}
+
+function themeButton() {
+  const choice = ({ id, name }) => button(name, () => chooseTheme(id), { "data-theme": id, "aria-pressed": String(currentTheme() === id) });
+  return el("div", { className: "themes" },
+    iconButton("Theme", "Change theme", view.choosing ? null : "Change theme", () => { view.choosing = !view.choosing; draw(); }, { id: "themes", "aria-expanded": String(view.choosing) }),
+    view.choosing ? el("div", { className: "menu", role: "group", "aria-label": "Themes" }, THEMES.map(choice)) : null);
+}
+
 const checkButton = () => (view.step ? button(view.step, check, { id: "check", "aria-disabled": "true" }) : iconButton("Check", "Check Slack and Gmail", "Check Slack and Gmail for tasks", check, { id: "check" }));
 
 function suggestionBar([first, ...rest]) {
@@ -421,11 +445,11 @@ function draw() {
   if (![...L.waitingOnMe(tasks), ...L.iWaitOn(tasks)].some(({ person }) => person === view.person)) view.person = null;
   drawing = true;
   app.replaceChildren(...[
-    el("header", {}, el("div", { className: "name" }, el("img", { src: ICON, alt: "" }), el("h1", {}, "On my plate"), el("span", {}, new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }).replace(",", ""))),
+    el("header", {}, el("div", { className: "name" }, el("img", { src: icon, alt: "" }), el("h1", {}, "On my plate"), el("span", {}, new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }).replace(",", ""))),
       el("div", { className: "status" },
         el("label", { className: "search", "data-tip": "Search tasks and people" }, lineIcon("Search"), el("input", { id: "search", type: "search", "aria-label": "Search tasks", placeholder: "Search", value: view.search, oninput: (event) => { view.search = event.target.value; draw(); } })),
         el("span", { role: "status" }, state.status),
-        state.loaded ? undoButton() : null, ask && state.loaded ? checkButton() : null, iconButton("Refresh", "Refresh", "Refresh from Notion", () => update(true)))),
+        state.loaded ? undoButton() : null, ask && state.loaded ? checkButton() : null, iconButton("Refresh", "Refresh", "Refresh from Notion", () => update(true)), themeButton())),
     view.checked ? el("p", { className: "checked", role: "status" }, view.checked) : null,
     suggestionBar(state.suggestions),
     state.loaded ? el("main", {},
@@ -482,13 +506,14 @@ for (const name of ["pointerup", "pointercancel"]) addEventListener(name, () => 
 addEventListener("compositionstart", () => { composing = true; });
 addEventListener("compositionend", () => { composing = false; if (stale) draw(); });
 
-addEventListener("click", () => {
+addEventListener("click", ({ target }) => {
+  if (view.choosing && !target.closest(".themes")) { view.choosing = false; draw(); }
   if (pressedOutside) closeTask();
   pressedOutside = false;
 });
 
 addEventListener("keydown", (event) => {
-  if (event.key === "Escape") closeTask();
+  if (event.key === "Escape") { closeTask(); if (view.choosing) { view.choosing = false; draw(); } }
   if (!store || event.altKey || event.target.closest?.("input, textarea, select")) return;
   if ((event.metaKey || event.ctrlKey) && event.key === "z" && !event.shiftKey) { event.preventDefault(); undo(); }
   if (event.metaKey || event.ctrlKey) return;
@@ -522,17 +547,17 @@ else start(window.claude?.hot?.data);
 
 // The icon, in the header and when installed as a desktop app: a plate with one thing on it, between a fork and a knife
 
-function drawIcon() {
+function drawIcon(paint = colour) {
   const canvas = el("canvas", { width: 256, height: 256 }), pen = canvas.getContext("2d");
   const shape = (colour, x, y, width, height, radius) => { pen.fillStyle = colour; pen.beginPath(); pen.roundRect(x, y, width, height, radius); pen.fill(); };
   const disc = (colour, radius) => shape(colour, 128 - radius, 128 - radius, radius * 2, radius * 2, radius);
-  const ink = "#1d1d1b";
-  shape("#fafaf8", 20, 20, 216, 216, 48);
+  const ink = paint("ink");
+  shape(paint("ground"), 20, 20, 216, 216, 48);
   disc(ink, 58);
-  disc("#fff", 51);
-  disc("#dcdcd6", 38);
-  disc("#fff", 34);
-  disc("#d3381c", 20);
+  disc(paint("card"), 51);
+  disc(paint("line"), 38);
+  disc(paint("card"), 34);
+  disc(paint("must"), 20);
   for (const x of [35, 45, 55]) shape(ink, x, 72, 5, 36, 2.5);
   shape(ink, 35, 98, 25, 14, 7);
   shape(ink, 43, 104, 9, 80, 4.5);
@@ -541,4 +566,4 @@ function drawIcon() {
   return canvas.toDataURL("image/png");
 }
 
-window.claude?.use("desktop").then((desktop) => desktop?.app?.dock.setIcon(ICON)).catch(console.error);
+window.claude?.use("desktop").then((desktop) => desktop?.app?.dock.setIcon(drawIcon((name) => ({ ink: "#1d1d1b", ground: "#fafaf8", card: "#ffffff", line: "#dcdcd6", must: "#d3381c" })[name]))).catch(console.error);

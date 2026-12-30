@@ -87,9 +87,7 @@ test("ages and notes under a task", () => {
   assert.equal(L.age(TODAY, TODAY), "today");
   assert.equal(L.age("2026-12-27", TODAY), "1 day");
   assert.equal(L.age("2026-12-20", TODAY), "8 days");
-  assert.equal(L.subtitle(task({ title: "x", due: TODAY, todaySince: "2026-12-26" }), TODAY), "Due today, day 3");
-  assert.equal(L.subtitle(task({ title: "x", due: "2026-12-30" }), TODAY), "Due Wed 30 Dec");
-  assert.equal(L.subtitle(task({ title: "x", due: "2026-12-20" }), TODAY), "Was due Sun 20 Dec");
+  assert.equal(L.subtitle(task({ title: "x", due: TODAY, todaySince: "2026-12-26" }), TODAY), "Day 3");
   assert.equal(L.subtitle(task({ title: "x", todaySince: "2026-12-26" }), TODAY), "Day 3");
   assert.equal(L.subtitle(task({ title: "x" }), TODAY), "");
 });
@@ -327,4 +325,22 @@ test("no drop line where dropping changes nothing", () => {
   assert.equal(L.landing(all, "Next", a, a, true), null);
   assert.equal(L.landing(all, "Next", a, b, false), null);
   assert.equal(L.landing(all, "Next", c, b, true), null);
+});
+
+test("a due date is late, today, soon or further away", () => {
+  const sign = (due) => L.dueSign(task({ title: "x", due }), TODAY);
+  assert.equal(sign(null), null);
+  assert.deepEqual(sign("2026-12-20"), { state: "late", words: "Was due Sun 20 Dec" });
+  assert.deepEqual(sign("2026-12-27"), { state: "late", words: "Was due yesterday" });
+  assert.deepEqual(sign(TODAY), { state: "today", words: "Due today" });
+  assert.deepEqual(sign(TODAY + "T18:00:00.000Z"), { state: "today", words: "Due today" });
+  assert.deepEqual(sign("2026-12-29"), { state: "soon", words: "Due tomorrow" });
+  assert.deepEqual(sign("2026-12-31"), { state: "soon", words: "Due Thu 31 Dec" });
+  assert.deepEqual(sign("2027-01-01"), { state: "", words: "Due Fri 1 Jan" });
+});
+
+test("a closed list says how many of its tasks are late, due today or due soon", () => {
+  const due = (...days) => days.map((day) => task({ title: "x", due: day }));
+  assert.deepEqual(L.dueCounts(due("2026-12-20", "2026-12-01", TODAY, "2026-12-30", "2027-03-01", null), TODAY), [["late", "2 late"], ["today", "1 today"], ["soon", "1 soon"]]);
+  assert.deepEqual(L.dueCounts(due(null, "2027-03-01"), TODAY), []);
 });

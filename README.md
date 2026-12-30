@@ -9,6 +9,8 @@
 ## What it does
 
 - **Shows what matters now.** Tasks sit in Today, Next, Later and Ongoing. Drag the dots to reorder them or change lists, or tick them off.
+- **Warns you in time.** Due dates turn orange in the last three days and red once they are late. A closed list still says how many are late.
+- **Fits your taste.** Choose between four themes: light, dark, Matrix and Japandi.
 - **Forgives mistakes.** The arrow at the top takes back your last change, then the one before it, up to 100. Finished tasks stay out of the way, and come back in the list they were in.
 - **Remembers who owes what.** One list shows what you are waiting on from others. Another shows who is waiting on you.
 - **Finds tasks you missed.** Press the envelope and Claude reads your recent Slack and Gmail messages, then suggests tasks. Nothing is added until you say yes.

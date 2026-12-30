@@ -16,9 +16,9 @@ export function fakeNotion() {
   add("t4", "Comment on the paper draft", "Today", "P2", ["u2", "u1"], onMe(4));
   add("t5", "Pick a review date", "Next", "P2", ["u3"], onMe(1));
   add("t6", "Budget request", "Next", "P2", [], { "date:Due:start": day(3), Source: "https://docs.google.com/spreadsheets/d/budget-sheet-0123456789/edit#gid=0" });
-  add("t7", "Update the course notes", "Later", "P3", [], { Source: "https://app.notion.com/p/team/Course-outline-fedcba9876543210fedcba9876543210?source=copy_link" });
-  add("t8", "Dataset access", undefined, undefined, ["u4"], { ...onThem(6), Source: "https://example.com/doc" });
-  add("t9", "Cluster quota", undefined, undefined, ["u4"], onThem(3));
+  add("t7", "Update the course notes", "Later", "P3", [], { "date:Due:start": day(-1), Source: "https://app.notion.com/p/team/Course-outline-fedcba9876543210fedcba9876543210?source=copy_link" });
+  add("t8", "Dataset access", undefined, undefined, ["u4"], { ...onThem(6), "date:Due:start": day(-3), Source: "https://example.com/doc" });
+  add("t9", "Cluster quota", undefined, undefined, ["u4"], { ...onThem(3), "date:Due:start": day(1) });
   add("t10", "Logo approval", undefined, undefined, [], { ...onThem(8), "Other people": "Northwind" });
   notes["https://app.notion.com/p/t2"] = "She needs the table for Monday.<br />Include the new baseline.";
   notes["https://app.notion.com/p/t5"] = "Thursday suits everyone. Agenda: https://example.com/agenda\nhttps://docs.google.com/document/d/review-doc-0123456789/edit";

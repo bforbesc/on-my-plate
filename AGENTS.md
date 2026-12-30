@@ -11,6 +11,7 @@ On my plate is a private claude.ai artifact: plain JavaScript modules, no build 
   - `sweep.js` reads Slack and Gmail and asks Claude for suggestions.
   - `tagging.js` is the list of people that opens on `@`.
   - `motion.js` makes tasks glide to their new place, and draws the line and card shown while dragging.
+  - `themes.js` holds the names of the themes. Their colours are at the top of `style.css`, and a colour is never written anywhere else.
   - `tips.js` is the label a button shows on hover, from its `data-tip`.
   - `config.example.js` is the template for `config.js`, which holds one person's Notion links and is ignored by git.
 - `*.test.js`: the tests. `fake-notion.js` stands in for Notion, Slack, Gmail and Claude with made-up data.

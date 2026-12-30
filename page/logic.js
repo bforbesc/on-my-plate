@@ -123,12 +123,26 @@ export function age(since, today) {
   return days < 1 ? "today" : days === 1 ? "1 day" : days + " days";
 }
 
+// How a due date shows: late, today, soon (the next three days), or further away without a colour
+
+const SOON = 3;
+
+export function dueSign({ due }, today) {
+  if (!due) return null;
+  const days = daysBetween(today, due);
+  const near = { "-1": "yesterday", 0: "today", 1: "tomorrow" }[days];
+  return { state: days < 0 ? "late" : days === 0 ? "today" : days <= SOON ? "soon" : "", words: (days < 0 ? "Was due " : "Due ") + (near || shortDate(due)) };
+}
+
+export function dueCounts(tasks, today) {
+  const states = tasks.map((task) => dueSign(task, today)?.state);
+  return ["late", "today", "soon"].map((state) => [state, states.filter((other) => other === state).length])
+    .filter(([, count]) => count).map(([state, count]) => [state, count + " " + state]);
+}
+
 export function subtitle(task, today) {
-  const parts = [];
-  if (task.due) parts.push(task.due.slice(0, 10) === today ? "Due today" : (task.due < today ? "Was due " : "Due ") + shortDate(task.due));
   const day = task.lane === "Today" && task.todaySince ? daysBetween(task.todaySince, today) + 1 : 1;
-  if (day > 1) parts.push((parts.length ? "day " : "Day ") + day);
-  return parts.join(", ");
+  return day > 1 ? "Day " + day : "";
 }
 
 // Typing a new task
