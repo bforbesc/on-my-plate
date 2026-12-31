@@ -7,13 +7,13 @@ export const ON_THEM = "I wait on them";
 const COLUMNS = {
   title: "Task", lane: "Lane", priority: "Priority", waiting: "Waiting", people: "People", other: "Other people",
   due: "date:Due:start", waitingSince: "date:Waiting since:start", todaySince: "date:Today since:start",
-  doneOn: "date:Done on:start", order: "Order", source: "Source", key: "Suggestion key",
+  doneOn: "date:Done on:start", order: "Order", source: "Source", key: "Suggestion key", flag: "Flag",
 };
 const MARKDOWN_FIELDS = ["title", "other"];
 
 export const EMPTY_TASK = {
   url: null, title: "", lane: null, priority: null, waiting: null, people: [], other: "",
-  due: null, waitingSince: null, todaySince: null, doneOn: null, order: 0, source: "", key: "",
+  due: null, waitingSince: null, todaySince: null, doneOn: null, order: 0, source: "", key: "", flag: false,
 };
 
 // Text to and from Notion markdown
@@ -50,8 +50,25 @@ export function readNotes(pageText) {
 // What shows under a task: the words of its note, without formatting marks. Links are left out, as they show by name
 
 export function notePreview({ text, editable }) {
-  const plain = editable ? text : text.replace(/<[^>]*>/g, "").replace(/\[([^\]]*)\]\((https?:[^)]+)\)/g, "$1 $2").replace(/\*\*|~~|^#+ /gm, "");
+  const plain = editable ? noteWords(text) : text.replace(/<[^>]*>/g, "").replace(/\[([^\]]*)\]\((https?:[^)]+)\)/g, "$1 $2").replace(/\*\*|~~|^#+ /gm, "");
   return plain.split(URL_PART).filter((part) => !safeLink(part)).join("").replace(/\s*\n\s*/g, "\n").trim();
+}
+
+// Subtasks are the checkboxes in a note, one per line. A change names the subtask it is about, because the note may have changed in Notion
+
+const readSubtask = (line) => { const [, mark, words] = line.match(/^\s*- \[([ x])\] ?(.*)$/) || []; return mark ? { words, done: mark === "x" } : null; };
+const subtaskLine = ({ words, done }) => "- [" + (done ? "x" : " ") + "] " + words;
+export const subtasksIn = (text) => text.split("\n").map(readSubtask).filter(Boolean);
+export const noteWords = (text) => text.split("\n").filter((line) => !readSubtask(line)).join("\n");
+export const withNote = (text, words) => [...(words ? [words] : []), ...text.split("\n").filter(readSubtask)].join("\n");
+
+export function changeSubtask(text, from, to) {
+  const lines = text ? text.split("\n") : [];
+  if (!from) return [...lines, subtaskLine(to)].join("\n");
+  const place = lines.findIndex((line) => { const found = readSubtask(line); return found?.words === from.words && found.done === from.done; });
+  if (place < 0) return null;
+  lines.splice(place, 1, ...(to ? [lines[place].match(/^\s*/)[0] + subtaskLine(to)] : []));
+  return lines.join("\n");
 }
 
 // The photo page: a heading with a name, then that person's photo
@@ -82,6 +99,7 @@ export function fromRow(row) {
   const task = { ...EMPTY_TASK, url: row.url };
   for (const [field, column] of Object.entries(COLUMNS)) if (row[column] != null) task[field] = row[column];
   for (const field of MARKDOWN_FIELDS) task[field] = fromMarkdown(task[field]);
+  task.flag = row.Flag === "__YES__";
   task.people = parseList(row.People).map((url) => url.replace("user://", ""));
   return task;
 }
@@ -90,6 +108,7 @@ export function toProperties(changes) {
   return Object.fromEntries(Object.entries(changes).map(([field, value]) => {
     if (!COLUMNS[field]) throw new Error("Unknown field: " + field);
     if (field === "source") return [COLUMNS.source, value || null];
+    if (field === "flag") return [COLUMNS.flag, value ? "__YES__" : "__NO__"];
     return [COLUMNS[field], MARKDOWN_FIELDS.includes(field) ? toMarkdown(value) : value];
   }));
 }
@@ -167,17 +186,24 @@ const nameIn = (word) => word.match(/^@([^\s,.;:!?]\S*?)[,.;:!?]*$/)?.[1];
 export const mentionsIn = (text) => wordsOf(text).map(nameIn).filter(Boolean);
 export const withoutMentions = (text, names) => wordsOf(text).filter((word) => !names.includes(nameIn(word))).join(" ");
 
+// A tag is a # and a word that starts with a letter, so "order #2" has none. It stays in the text, like in Apple Notes
+
+const TAG = /(?<!\S)#\p{L}[\p{L}\p{M}\p{N}_-]*/gu;
+export const tagsIn = (text) => text.match(TAG) || [];
+export const splitTags = (text) => text.split(new RegExp("(" + TAG.source + ")", "u"));
+
 export function parseNewTask(text, today) {
-  const words = wordsOf(text);
+  const words = wordsOf(text), tags = [];
   let priority = null, due = null;
   while (words.length) {
     const last = words.at(-1), day = readDay(last, today);
     if (!priority && /^p[123]$/i.test(last)) priority = last.toUpperCase();
     else if (!due && day) due = day;
+    else if (tagsIn(last).length) tags.unshift(last);
     else break;
     words.pop();
   }
-  return { title: words.join(" "), priority: priority || "P3", due };
+  return { title: [...words, ...tags].join(" "), priority, due };
 }
 
 const plain = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -191,8 +217,8 @@ export function matchPeople(mention, users) {
 }
 
 export function mentionAt(text, cursor) {
-  const typed = text.slice(0, cursor).match(/(?:^|\s)@([^\s@]*)$/)?.[1];
-  return typed === undefined ? null : { start: cursor - typed.length - 1, typed };
+  const [, sign, typed] = text.slice(0, cursor).match(/(?:^|\s)([@#])([^\s@#]*)$/) || [];
+  return sign ? { start: cursor - typed.length - 1, typed, sign } : null;
 }
 
 export function offerPeople(typed, users) {
@@ -201,14 +227,22 @@ export function offerPeople(typed, users) {
   return fitting.sort((a, b) => isFirstName(b) - isFirstName(a));
 }
 
+export function offerTags(typed, tasks) {
+  const names = tasks.flatMap(({ title }) => tagsIn(title)).map((tag) => tag.slice(1)), wanted = plain(typed);
+  const unique = [...new Map(names.map((name) => [plain(name), name]))].sort(([a], [b]) => a.localeCompare(b));
+  return unique.filter(([name]) => name.startsWith(wanted) && name !== wanted).map(([name]) => ({ name }));
+}
+
 // Lists and groups
 
 export const NAMED = "name:";
 export const peopleOf = (task) => [...task.people, ...task.other.split(",").map((name) => name.trim()).filter(Boolean).map((name) => NAMED + name)];
 export const asPeople = (everyone) => ({ people: everyone.filter((id) => !id.startsWith(NAMED)), other: everyone.filter((id) => id.startsWith(NAMED)).map((id) => id.slice(NAMED.length)).join(", ") });
 const byOrder = (a, b) => a.order - b.order;
-export const inLane = (tasks, lane) => tasks.filter((task) => task.lane === lane).sort(byOrder);
-export const unplaced = (tasks) => tasks.filter((task) => !task.lane && task.waiting !== ON_THEM).sort(byOrder);
+const lastWithout = (keyOf) => (a, b) => { const [one, other] = [keyOf(a), keyOf(b)]; return !one - !other || (one || "").localeCompare(other || "") || byOrder(a, b); };
+export const SORTS = { due: lastWithout((task) => task.due), tag: lastWithout((task) => plain(tagsIn(task.title)[0] || "")) };
+export const inLane = (tasks, lane, by = byOrder) => tasks.filter((task) => task.lane === lane).sort(by);
+export const unplaced = (tasks, by = byOrder) => tasks.filter((task) => !task.lane && task.waiting !== ON_THEM).sort(by);
 
 export function groupTasks(tasks) {
   const sorted = [...tasks].sort(byOrder), blocks = [], groups = new Map();
@@ -231,8 +265,8 @@ export function waitingOnMe(tasks) {
   }).sort((a, b) => (a.since || "9").localeCompare(b.since || "9"));
 }
 
-export function iWaitOn(tasks) {
-  const waiting = tasks.filter((task) => task.waiting === ON_THEM && !task.lane).sort(byOrder);
+export function iWaitOn(tasks, by = byOrder) {
+  const waiting = tasks.filter((task) => task.waiting === ON_THEM && !task.lane).sort(by);
   return [...new Set(waiting.map((task) => peopleOf(task)[0] || null))].map((person) => {
     const theirs = waiting.filter((task) => (peopleOf(task)[0] || null) === person);
     return { person, tasks: theirs, since: oldest(theirs) };
@@ -243,14 +277,16 @@ export function iWaitOn(tasks) {
 
 export const waitingFor = (chosen, lane, hasPeople) => (chosen !== undefined ? chosen : !lane ? ON_THEM : hasPeople ? ON_ME : null);
 
-// Moving
+// Moving. What I wait for leaves its list, until it is put in one by hand
+
+export const waitOn = (task, waiting, today) => ({ waiting, waitingSince: waiting && today, ...(waiting === ON_THEM && task.lane ? moveTo(null, today) : {}) });
 
 export function moveTo(lane, today) {
   if (lane === "Done") return { lane, doneOn: today };
   return { lane, todaySince: lane === "Today" ? today : null, doneOn: null };
 }
 
-// A new task goes to the bottom, and one that must happen today to the top. From there the order is made by hand
+// A new task goes to the bottom, and one with high priority to the top. From there the order is made by hand
 
 export function orderFor(priority, tasks) {
   const orders = tasks.map((task) => task.order);

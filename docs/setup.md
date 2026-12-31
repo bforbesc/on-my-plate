@@ -24,7 +24,8 @@ Make these inside one private page. Names of columns and options must match exac
 
 - Task: title
 - Lane: select with Today, Next, Later, Ongoing, Done
-- Priority: select with P1, P2, P3
+- Priority: select with P1, P2, P3, shown as high, medium and low
+- Flag: checkbox
 - Waiting: select with They wait on me, I wait on them
 - People: person, with notifications set to None so nobody is notified when tagged
 - Other people: text
@@ -32,6 +33,8 @@ Make these inside one private page. Names of columns and options must match exac
 - Order: number
 - Source: URL
 - Suggestion key: text
+
+Tags are words with a # in the title, and subtasks are checkboxes in the page, so neither needs a property.
 
 Saved views:
 

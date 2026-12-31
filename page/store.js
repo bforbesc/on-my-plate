@@ -304,7 +304,7 @@ export function createStore(mcp, onChange, finishedBefore = []) {
 
   async function writeNew(task, note) {
     const { url, doneOn, ...fields } = task;
-    const filled = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null && value !== "" && value.length !== 0));
+    const filled = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null && value !== "" && value !== false && value.length !== 0));
     const { pages } = await call("notion-create-pages", { parent: { type: "data_source_id", data_source_id: C.TASKS }, pages: [{ properties: L.toProperties(filled), ...(note ? { content: L.toMarkdown(note) } : {}) }], allow_async: false });
     task.url = pages[0].url.split("?")[0];
     if (note) state.notes.set(task.url, { text: note, editable: true });
@@ -376,9 +376,9 @@ export function createStore(mcp, onChange, finishedBefore = []) {
     const { title, ...typed } = L.parseNewTask(tagged.text, today());
     if (!title) { say("Type what the task is, then tags like @name p2 fri."); return false; }
     const people = [...new Set([...(chosen.people || []), ...tagged.people])], other = chosen.other || "";
-    const priority = chosen.priority === "P1" ? "P1" : typed.priority, waiting = L.waitingFor(chosen.waiting, lane, Boolean(people.length || other));
+    const priority = typed.priority || chosen.priority || "P3", waiting = L.waitingFor(chosen.waiting, lane, Boolean(people.length || other));
     const task = {
-      ...L.EMPTY_TASK, ...L.moveTo(lane, today()), title, priority, due: typed.due || chosen.due || null, people, other,
+      ...L.EMPTY_TASK, ...L.moveTo(lane, today()), title, priority, due: typed.due || chosen.due || null, people, other, flag: Boolean(chosen.flag),
       waiting, waitingSince: waiting && today(), order: L.orderFor(priority, state.tasks), source: link || "",
     };
     state.tasks.push(task);
@@ -449,7 +449,8 @@ export function createStore(mcp, onChange, finishedBefore = []) {
       hide(suggestion);
       return save({ message: "Dismissed", task: suggestion, undo: () => reopen(suggestion, async () => {}) }, () => setSuggestion(suggestion, "Dismissed"), () => show(suggestion));
     }
-    const fields = { ...suggestion.values, ...("lane" in suggestion.values ? L.moveTo(suggestion.values.lane, today()) : {}) };
+    const { lane, waiting: waitingFor } = suggestion.values, moves = lane !== undefined || waitingFor === L.ON_THEM;
+    const fields = { ...suggestion.values, ...(moves ? L.moveTo(lane ?? null, today()) : {}) };
     if (suggestion.about) return acceptChange(suggestion, fields);
     acceptNew(suggestion, fields);
   }
@@ -474,14 +475,20 @@ export function createStore(mcp, onChange, finishedBefore = []) {
 
   // Notes live in the body of the task's Notion page. They are read each time a task opens, because they may have changed in Notion
 
+  async function readNotes(task) {
+    const page = await call("notion-fetch", { id: task.url }, { refresh: true }), notes = L.readNotes(page.text);
+    return page.truncated ? { ...notes, editable: false } : notes;
+  }
+
+  const writeNotes = (task, text) => call("notion-update-page", { page_id: task.url, command: "replace_content", new_str: L.toMarkdown(text), allow_async: false });
+
   async function loadNotes(task) {
     for (let seen = null; seen !== queue;) { seen = queue; await seen; } // Also waits for what was saved meanwhile
     const startedAt = changes;
     try {
-      const page = await call("notion-fetch", { id: task.url }, { refresh: true });
+      const notes = await readNotes(task);
       if (changes !== startedAt && state.notes.has(task.url)) return true;
-      const notes = L.readNotes(page.text);
-      state.notes.set(task.url, page.truncated ? { ...notes, editable: false } : notes);
+      state.notes.set(task.url, notes);
       onChange();
       nameFiles();
     } catch (error) {
@@ -505,15 +512,29 @@ export function createStore(mcp, onChange, finishedBefore = []) {
   function saveNotes(task, typed, message = "Note saved") {
     const text = L.webLinks(typed), before = state.notes.get(task.url);
     state.notes.set(task.url, { ...before, text });
-    save({ message, task, undo: () => saveNotes(task, before.text) }, () => call("notion-update-page", { page_id: task.url, command: "replace_content", new_str: L.toMarkdown(text), allow_async: false }), () => state.notes.set(task.url, before));
+    save({ message, task, undo: () => saveNotes(task, before.text) }, () => writeNotes(task, text), () => state.notes.set(task.url, before));
+  }
+
+  // Subtasks can be ticked in Notion too, so the change is made to the note as it is there now
+
+  function changeSubtask(task, from, to) {
+    const before = state.notes.get(task.url);
+    let latest = before;
+    state.notes.set(task.url, { ...before, text: L.changeSubtask(before.text, from, to) ?? before.text });
+    save({ message: "Subtask " + (!from ? "added" : !to ? "removed" : "changed"), task, undo: () => changeSubtask(task, to, from) }, async () => {
+      latest = await readNotes(task);
+      const text = latest.editable ? L.changeSubtask(latest.text, from, to) : null;
+      if (text === null) throw new Error("This note was changed in Notion.");
+      await writeNotes(task, text);
+    }, () => state.notes.set(task.url, latest));
   }
 
   return {
-    state, refresh, change, remove, add, rename, offerPeople, personFor, addPerson, removePerson, changePerson, answer, loadNotes, loadAllNotes, saveNotes, loadPhotos,
+    state, refresh, change, remove, add, rename, offerPeople, personFor, addPerson, removePerson, changePerson, answer, loadNotes, loadAllNotes, saveNotes, changeSubtask, loadPhotos,
     idle: () => queue,
     undo, nextUndo, finished,
     finish: (task) => changeAll([[task, L.moveTo("Done", today())]], "Done", { lane: task.lane }),
     move,
-    setWaiting: (task, waitingFor) => change(task, { waiting: waitingFor, waitingSince: waitingFor && today() }, "Updated"),
+    setWaiting: (task, waitingFor) => change(task, L.waitOn(task, waitingFor, today()), waitingFor === L.ON_THEM ? "Moved to I am waiting on" : "Updated"),
   };
 }

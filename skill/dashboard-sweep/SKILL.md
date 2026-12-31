@@ -78,7 +78,7 @@ Values for New:
 - They need it from the user: `lane`, `priority`, `"waiting":"They wait on me"`, `waitingSince`, `people`.
 - The user needs it from them: `"waiting":"I wait on them"`, `waitingSince`, `people`, and no lane.
 - `lane`: Today only if it is due today or overdue, Next for this week, Later for the rest.
-- `priority`: P1 must happen today, P2 promised to someone, P3 everything else.
+- `priority`: P1 (high) must happen today, P2 (medium) promised to someone, P3 (low) everything else.
 - `due` only for a real deadline that someone stated.
 
 Field names allowed in Proposed values: `title`, `lane`, `priority`, `waiting`, `people`, `other`, `due`, `waitingSince`. Dates are `YYYY-MM-DD`. `people` is a list of Notion user IDs, found with `notion-get-users` by email. A person without a Notion account goes in `other` as text. Do not guess between two people with the same name.

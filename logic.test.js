@@ -37,7 +37,7 @@ test("notes: plain text is editable, formatted text is not", () => {
 
 test("quick add reads person, priority and date from the end", () => {
   assert.deepEqual(L.parseNewTask("send slides p2 fri", TODAY), { title: "send slides", priority: "P2", due: "2027-01-01" });
-  assert.deepEqual(L.parseNewTask("review sun screen p1 brief", TODAY), { title: "review sun screen p1 brief", priority: "P3", due: null });
+  assert.deepEqual(L.parseNewTask("review sun screen p1 brief", TODAY), { title: "review sun screen p1 brief", priority: null, due: null });
   assert.equal(L.parseNewTask("call bank mon", TODAY).due, "2027-01-04");
   assert.equal(L.parseNewTask("call bank today", TODAY).due, TODAY);
   assert.equal(L.parseNewTask("call bank tomorrow", TODAY).due, "2026-12-29");
@@ -210,8 +210,8 @@ test("a task without people has no row under Waiting on me", () => {
 });
 
 test("the name being typed after @ is found at the cursor", () => {
-  assert.deepEqual(L.mentionAt("ask again @an", 13), { start: 10, typed: "an" });
-  assert.deepEqual(L.mentionAt("@", 1), { start: 0, typed: "" });
+  assert.deepEqual(L.mentionAt("ask again @an", 13), { start: 10, typed: "an", sign: "@" });
+  assert.deepEqual(L.mentionAt("@", 1), { start: 0, typed: "", sign: "@" });
   assert.equal(L.mentionAt("ask again @ana ok", 17), null);
   assert.equal(L.mentionAt("mail ana@example.com", 20), null);
 });
@@ -364,4 +364,62 @@ test("a reply in a Slack thread keeps its thread, whichever of the two comes fir
   const web = "https://example.slack.com/archives/C0123ABCD/p1798475600000100?thread_ts=1798475520.426199&cid=C0123ABCD";
   assert.equal(L.webLinks("slackMessage://example.slack.com/C0123ABCD/1798475600.000100/1798475520.426199"), web);
   assert.equal(L.webLinks("slackMessage://example.slack.com/C0123ABCD/1798475520.426199/1798475600.000100"), web);
+});
+
+// Tags, sorting, subtasks and the waiting rule
+
+test("a tag is a # and a word, so a number or a link is not one", () => {
+  assert.deepEqual(L.tagsIn("Pay rent #home and #Flat-2, #ação"), ["#home", "#Flat-2", "#ação"]);
+  assert.deepEqual(L.tagsIn("Follow order #2 at https://example.com/a#part, a#b"), []);
+});
+
+test("a tag at the end does not hide the date and priority typed next to it", () => {
+  assert.deepEqual(L.parseNewTask("pay rent p1 #home fri #flat", TODAY), { title: "pay rent #home #flat", priority: "P1", due: "2027-01-01" });
+});
+
+test("typing # offers the tags already used, once each, but not one that is complete", () => {
+  const tasks = ["a #home", "b #Home #holiday", "c #work"].map((title) => task({ title }));
+  assert.deepEqual(L.mentionAt("pay rent #ho", 12), { start: 9, typed: "ho", sign: "#" });
+  assert.deepEqual(L.offerTags("", tasks).map(({ name }) => name), ["holiday", "home", "work"]);
+  assert.deepEqual(L.offerTags("ho", tasks).map(({ name }) => name), ["holiday", "home"]);
+  assert.deepEqual(L.offerTags("home", tasks), []);
+});
+
+test("lists can be sorted by due date or by tag, and what has none goes last", () => {
+  const all = [next("late #work", 3, { due: "2026-12-01" }), next("plain", 1), next("soon #Home", 2, { due: "2026-12-30" }), next("also #home", 4)];
+  const show = (by) => L.inLane(all, "Next", by).map(({ title }) => title);
+  assert.deepEqual(show(undefined), ["plain", "soon #Home", "late #work", "also #home"]);
+  assert.deepEqual(show(L.SORTS.due), ["late #work", "soon #Home", "plain", "also #home"]);
+  assert.deepEqual(show(L.SORTS.tag), ["soon #Home", "also #home", "late #work", "plain"]);
+  const waits = all.map((one, i) => ({ ...one, lane: null, waiting: L.ON_THEM, people: ["ana", "rui"][i % 2] ? [["ana", "rui"][i % 2]] : [] }));
+  assert.deepEqual(L.iWaitOn(waits, L.SORTS.due).map(({ person, tasks }) => [person, tasks.map(({ title }) => title)]), [["ana", ["late #work", "soon #Home"]], ["rui", ["plain", "also #home"]]]);
+});
+
+test("a flag is a checkbox in Notion", () => {
+  assert.equal(L.fromRow({ url: "u", Task: "x", Flag: "__YES__" }).flag, true);
+  assert.equal(L.fromRow({ url: "u", Task: "x", Flag: "__NO__" }).flag, false);
+  assert.equal(L.fromRow({ url: "u", Task: "x" }).flag, false);
+  assert.deepEqual(L.toProperties({ flag: true }), { Flag: "__YES__" });
+  assert.deepEqual(L.toProperties({ flag: false }), { Flag: "__NO__" });
+});
+
+const LIST = "Bring *all* keys\n- [ ] Call\n- [x] Pack";
+
+test("checkboxes in a note are its subtasks, and the rest is the note", () => {
+  assert.deepEqual(L.subtasksIn(LIST), [{ words: "Call", done: false }, { words: "Pack", done: true }]);
+  assert.equal(L.noteWords(LIST), "Bring *all* keys");
+  assert.equal(L.withNote(LIST, "New\nnote"), "New\nnote\n- [ ] Call\n- [x] Pack");
+  assert.equal(L.withNote(LIST, ""), "- [ ] Call\n- [x] Pack");
+  assert.equal(L.withNote("old", "new"), "new");
+  assert.equal(L.notePreview({ text: LIST, editable: true }), "Bring *all* keys");
+});
+
+test("a subtask can be added, ticked, renamed and removed without touching the rest", () => {
+  const call = { words: "Call", done: false };
+  assert.equal(L.changeSubtask("", null, call), "- [ ] Call");
+  assert.equal(L.changeSubtask(LIST, null, { words: "Pay $1", done: false }), LIST + "\n- [ ] Pay $1");
+  assert.equal(L.changeSubtask(LIST, call, { ...call, done: true }), LIST.replace("[ ]", "[x]"));
+  assert.equal(L.changeSubtask("a\n\t- [ ] Call", call, { ...call, words: "Ring $&" }), "a\n\t- [ ] Ring $&");
+  assert.equal(L.changeSubtask(LIST, call, null), "Bring *all* keys\n- [x] Pack");
+  assert.equal(L.changeSubtask(LIST, { words: "Gone", done: false }, null), null, "it is no longer there");
 });

@@ -1,4 +1,4 @@
-// The list of people that opens under a field while an @name is typed in it. Choosing one writes their full name in the field.
+// The list that opens under a field while an @name or a #tag is typed in it. Choosing one writes it in full in the field.
 import * as L from "./logic.js";
 
 const list = document.createElement("ul");
@@ -6,7 +6,7 @@ let fieldId = null, offered = [], chosen = 0, turn = 0;
 
 const field = () => document.getElementById(fieldId);
 const isWhole = (input) => input.dataset.people === "whole"; // The whole field is a name, with or without @
-const mentionIn = (input) => (isWhole(input) ? { start: 0, typed: input.value.trim().replace(/^@/, "") } : L.mentionAt(input.value, input.selectionStart));
+const mentionIn = (input) => (isWhole(input) ? { start: 0, typed: input.value.trim().replace(/^@/, ""), sign: "@" } : L.mentionAt(input.value, input.selectionStart));
 
 function close() {
   turn++;
@@ -39,11 +39,11 @@ function show(onPick) {
 }
 
 function pick(user, onPick) {
-  const input = field(), { start } = mentionIn(input) || {};
+  const input = field(), { start, sign } = mentionIn(input) || {};
   if (start === undefined) return close();
   const after = isWhole(input) ? "" : input.value.slice(input.selectionStart).trimStart();
-  const before = input.value.slice(0, start) + "@" + L.handle(user) + (isWhole(input) ? "" : " ");
-  onPick(user);
+  const before = input.value.slice(0, start) + sign + L.handle(user) + (isWhole(input) ? "" : " ");
+  if (sign === "@") onPick(user);
   input.value = before + after;
   input.setSelectionRange(before.length, before.length);
   input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -54,7 +54,7 @@ function pick(user, onPick) {
 export function startTagging({ offer, onPick }) {
   list.id = "people-list";
   list.setAttribute("role", "listbox");
-  list.setAttribute("aria-label", "People");
+  list.setAttribute("aria-label", "Suggestions");
 
   // While Notion is still searching, so Enter never picks someone who no longer fits
   const narrow = (typed, first) => {
@@ -71,7 +71,7 @@ export function startTagging({ offer, onPick }) {
     const mine = ++turn;
     await new Promise((done) => setTimeout(done, 120)); // Waits for a pause in the typing
     if (mine !== turn) return;
-    const people = await offer(mention.typed);
+    const people = await offer(mention.typed, mention.sign);
     if (mine !== turn || document.activeElement?.id !== target.id) return;
     if (!people.length) return close();
     [fieldId, offered, chosen] = [target.id, people, first];

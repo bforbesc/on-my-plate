@@ -36,7 +36,7 @@ Reply with only a JSON array of at most ${MOST} objects, most important first:
 - title: for "New", short, in English, starting with a verb.
 - why: one short line of evidence in plain English, speaking to the person as "you". Never copy the message, and leave out confidential details such as pay, health, personnel matters and client secrets.
 - lane: "Today" only if due today or overdue, "Next" for this week, "Later" for the rest.
-- priority: "P1" must happen today, "P2" promised to someone, "P3" the rest.
+- priority: "P1" (high) must happen today, "P2" (medium) promised to someone, "P3" (low) the rest.
 - waiting: "me" if others wait for the person, "them" if the person waits for others, null if nobody waits.
 - people: the others involved, first name first, with their email when it is shown.
 - due: YYYY-MM-DD, only for a deadline that someone stated.

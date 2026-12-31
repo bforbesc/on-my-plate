@@ -9,7 +9,7 @@ On my plate is a private claude.ai artifact: plain JavaScript modules, no build 
   - `store.js` reads and saves through the Notion connector. Each save is a step that Undo can take back, up to 100. Finished tasks from the last 7 days can also be brought back after a reload.
   - `logic.js` holds pure functions: dates, sorting, Notion text and links.
   - `sweep.js` reads Slack and Gmail and asks Claude for suggestions.
-  - `tagging.js` is the list of people that opens on `@`.
+  - `tagging.js` is the list that opens on `@` for people and on `#` for tags.
   - `motion.js` makes tasks glide to their new place, and draws the line and card shown while dragging.
   - `themes.js` holds the names of the themes. Their colours are at the top of `style.css`, and a colour is never written anywhere else.
   - `rain.js` draws the falling signs behind the Matrix theme.
