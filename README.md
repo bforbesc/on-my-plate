@@ -11,7 +11,7 @@
 - **Shows what matters now.** Tasks sit in Today, Next, Later and Ongoing. Drag the dots to reorder them or change lists, or tick them off.
 - **Warns you in time.** Due dates turn orange in the last three days and red once they are late. A closed list still says how many are late.
 - **Breaks big tasks down.** Give a task subtasks, a flag, and high, medium or low priority.
-- **Sorts itself when you ask.** One icon sorts every list by due date or tag. Your own order comes back when you want it.
+- **Sorts itself when you ask.** The small icon on a list sorts it by due date or tag. Drag a task and the list goes back to your own order.
 - **Fits your taste.** Choose between four themes: light, dark, Matrix and Japandi.
 - **Forgives mistakes.** The arrow at the top takes back your last change, then the one before it, up to 100. Finished tasks stay out of the way, and come back in the list they were in.
 - **Remembers who owes what.** One list shows what you are waiting on from others. Another shows who is waiting on you.
@@ -28,7 +28,7 @@ Type it the way you would say it, then press Enter:
 
 That makes a task called "Send the slides #course", puts Ana on it, sets it for Friday and gives it high priority. "today" and "tomorrow" work too, and p2 and p3 are medium and low. Typing # offers the tags you already use.
 
-Or fill it in: click the empty space under a list, and while you type, the list, flag, priority, date, people, subtasks and a note show under the line. A task you are waiting on goes to "I am waiting on" by itself. Clicking away saves the task too.
+Or fill it in: click the empty space under a list, and a row of icons under the line sets the date, flag, priority, tag and who is waiting. People, subtasks and a note go there too. A task you are waiting on goes to "I am waiting on" by itself. Clicking away saves the task too.
 
 ## Get your own
 

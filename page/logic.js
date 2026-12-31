@@ -171,6 +171,8 @@ export function subtitle(task, today) {
   return day > 1 ? "Day " + day : "";
 }
 
+export const quickDays = (today) => [["Today", today], ["Tomorrow", addDays(today, 1)], ["Next week", readDay("mon", today)]];
+
 // Typing a new task
 
 function readDay(word, today) {
@@ -190,6 +192,7 @@ export const withoutMentions = (text, names) => wordsOf(text).filter((word) => !
 
 const TAG = /(?<!\S)#\p{L}[\p{L}\p{M}\p{N}_-]*/gu;
 export const tagsIn = (text) => text.match(TAG) || [];
+export const withoutBareTag = (text) => text.replace(/(^|\s+)#\s*$/, "");
 export const splitTags = (text) => text.split(new RegExp("(" + TAG.source + ")", "u"));
 
 export function parseNewTask(text, today) {
@@ -244,8 +247,8 @@ export const SORTS = { due: lastWithout((task) => task.due), tag: lastWithout((t
 export const inLane = (tasks, lane, by = byOrder) => tasks.filter((task) => task.lane === lane).sort(by);
 export const unplaced = (tasks, by = byOrder) => tasks.filter((task) => !task.lane && task.waiting !== ON_THEM).sort(by);
 
-export function groupTasks(tasks) {
-  const sorted = [...tasks].sort(byOrder), blocks = [], groups = new Map();
+export function groupTasks(tasks, by = byOrder) {
+  const sorted = [...tasks].sort(by), blocks = [], groups = new Map();
   for (const task of sorted) {
     const person = peopleOf(task)[0] || null;
     const mates = person ? sorted.filter((other) => peopleOf(other)[0] === person) : [];
@@ -294,12 +297,12 @@ export function orderFor(priority, tasks) {
 }
 
 // Where a task ends up when dropped above or below another. Tasks shown under one person move together,
-// and a task of someone else goes before or after them, never in between
+// and a task of someone else goes before or after them, never in between. Places are those on screen, also in a sorted list
 
-const shownIn = (lane) => (all) => (lane ? groupTasks(inLane(all, lane)) : iWaitOn(all)).map((block) => block.tasks);
+const shownIn = (lane, by) => (all) => (lane ? groupTasks(inLane(all, lane), by) : iWaitOn(all, by)).map((block) => block.tasks);
 
-function arrange(tasks, lane, dragged, target, isBelow) {
-  const show = shownIn(lane), isHere = show(tasks).some((block) => block.includes(dragged));
+function arrange(tasks, lane, dragged, target, isBelow, by) {
+  const show = shownIn(lane, by), isHere = show(tasks).some((block) => block.includes(dragged));
   const blocks = show(isHere ? tasks : tasks.filter((task) => task !== dragged));
   const home = blocks.find((block) => block.includes(dragged)), goal = blocks.find((block) => block.includes(target));
   if (!goal) return null;
@@ -316,18 +319,19 @@ function arrange(tasks, lane, dragged, target, isBelow) {
 
 // The task the drop line goes next to, or its whole block when it lands outside a person's group. Nothing when dropping changes nothing
 
-export function landing(tasks, lane, dragged, target, isBelow) {
-  const place = arrange(tasks, lane, dragged, target, isBelow);
+export function landing(tasks, lane, dragged, target, isBelow, by) {
+  const place = arrange(tasks, lane, dragged, target, isBelow, by);
   if (!place || place.isSame) return null;
   const { joins, rest, insert } = place;
   if (!joins) return { task: target, isBelow: insert > 0, isWhole: true };
   return rest[insert] ? { task: rest[insert], isBelow: false, isWhole: false } : { task: rest.at(-1), isBelow: true, isWhole: false };
 }
 
-// Which tasks get a new order. Mostly that is only what was dragged. When there is no room between its neighbours, the whole list is numbered again
+// Which tasks get a new order. Mostly that is only what was dragged. When there is no room between its neighbours,
+// or the list was sorted, the whole list is numbered again as it is on screen
 
-export function reorder(tasks, lane, dragged, target, isBelow) {
-  const place = arrange(tasks, lane, dragged, target, isBelow), show = shownIn(lane);
+export function reorder(tasks, lane, dragged, target, isBelow, by) {
+  const place = arrange(tasks, lane, dragged, target, isBelow, by), show = shownIn(lane);
   if (!place) return [[dragged, { order: orderFor(null, tasks) }]];
   if (place.isSame) return [];
   const { isHere, moving, wanted } = place;
@@ -338,7 +342,7 @@ export function reorder(tasks, lane, dragged, target, isBelow) {
     const copies = new Map(wanted.map((task) => [{ ...task, order: orders.get(task) ?? task.order }, task]));
     return show([...copies.keys()]).flat().every((copy, i) => copies.get(copy) === wanted[i]);
   };
-  const orders = step > 0 && isShownAs(spaced) ? spaced : numbered;
+  const orders = !by && step > 0 && isShownAs(spaced) ? spaced : numbered;
   return [...orders].map(([task, order]) => [isHere || task !== moving[0] ? task : dragged, { order }]).filter(([task, { order }]) => task.order !== order);
 }
 

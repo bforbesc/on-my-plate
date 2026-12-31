@@ -11,7 +11,7 @@ import { glideFrom, hideLine, isStill, placesIn, showGhost, showLine } from "./m
 setTheme(recall("theme"));
 setRain();
 const app = document.getElementById("app");
-const view = { open: null, justOpened: false, swap: null, person: null, search: "", drafts: {}, adding: null, justAdding: false, options: {}, closed: recall("closed-lists"), sort: recall("sort"), arrived: null, menu: null, step: null, checked: "" };
+const view = { open: null, justOpened: false, swap: null, person: null, search: "", drafts: {}, adding: null, justAdding: false, options: {}, closed: recall("closed-lists"), sorts: { ...recall("sorted-lists") }, arrived: null, menu: null, step: null, checked: "" };
 const VERBS = { New: "Add", "Looks done": "Mark done", Changed: "Update", "Gone quiet": "Accept" };
 const ICONS = {
   Today: "M8 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4", // Sun
@@ -25,6 +25,7 @@ const ICONS = {
   Undo: "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3", // Arrow back
   Flag: "M6 21V4h11l-2.5 4L17 12H6", // Flag
   Sort: "M7 4v16M3.5 16.5L7 20l3.5-3.5M13 6h8M13 12h6M13 18h4", // Arrow down next to lines
+  Due: "M4 6h16v14H4zM4 10.5h16M8 3.5V7M16 3.5V7", // Calendar
   Theme: "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 3v18M12 7.5l6.5-1M12 12h9M12 16.5l6.5 1", // Circle, half shaded
   Late: "M12 8v5M12 16.5h.01M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0", // Exclamation mark
   Search: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0M16 16l5 5", // Magnifier
@@ -53,7 +54,8 @@ function toggleList(name) {
 }
 
 const SORT_NAMES = { due: "Due date", tag: "Tag" };
-const sorting = () => L.SORTS[view.sort]; // Nothing when the order is made by hand
+const listOf = (lane) => lane || "I am waiting on";
+const sorting = (lane) => L.SORTS[view.sorts[listOf(lane)]]; // Nothing when the order is made by hand
 
 const today = () => L.localDate(new Date());
 const plural = (n) => n + (n === 1 ? " task" : " tasks");
@@ -164,7 +166,7 @@ function card(task, { grouped = false } = {}) {
   const waitingNote = task.waiting === L.ON_THEM && task.lane ? "Waiting for a reply" : "";
   const subtasks = subtasksOf(task), done = subtasks.filter((one) => one.done).length;
   const words = [L.subtitle(task, today()), waitingNote, done ? done + " of " + subtasks.length + " done" : ""].filter(Boolean).join(", "), due = L.dueSign(task, today());
-  const note = due || words ? el("small", {}, due ? dueTag(due.state, due.words) : null, words) : null;
+  const note = due || words ? el("small", {}, due && !isOpen ? dueTag(due.state, due.words) : null, words) : null;
   const isArriving = task.url && view.arrived?.url === task.url && Date.now() - view.arrived.at < ARRIVE_TIME;
   const since = task.leftAt || (isArriving ? view.arrived.at : null); // A redraw goes on with the animation instead of starting it again
   const node = el("article", {
@@ -174,11 +176,11 @@ function card(task, { grouped = false } = {}) {
     ondragend: () => { dragged = null; pressing = false; hideLine(); draw(); },
   },
   el("div", { className: "row" },
-    isOpen ? null : el("span", { className: "grip", "data-tip": sorting() ? "Drag to another list" : "Drag to reorder" }, lineIcon("Drag")),
+    isOpen ? null : el("span", { className: "grip", "data-tip": "Drag to move" }, lineIcon("Drag")),
     button("", () => finish(task), { className: "tick", "data-tip": "Mark done", "aria-label": "Mark done: " + task.title + (must ? ", high priority" : "") }),
     isOpen ? el("div", { className: "title" }, titleField(task), note)
       : button([priorityMark(task), ...titleWords(task.title || "Untitled"), note], () => openTask(task), { className: "title", "aria-expanded": "false" }),
-    task.flag ? button(lineIcon("Flag"), () => store.change(task, { flag: false }, "Flag removed"), { className: "flag", "data-tip": "Remove flag", "aria-label": "Remove the flag from " + task.title }) : null,
+    task.flag && !isOpen ? button(lineIcon("Flag"), () => store.change(task, { flag: false }, "Flag removed"), { className: "flag", "data-tip": "Remove flag", "aria-label": "Remove the flag from " + task.title }) : null,
     faces.length ? el("span", { className: "faces" }, faces) : null,
     button("×", () => { if (isOpen) view.open = null; store.remove(task); }, { className: "delete", "data-tip": "Delete task", "aria-label": "Delete: " + task.title })),
   L.peopleOf(task).map((person) => swapField(task.url, person, [task])),
@@ -220,7 +222,7 @@ function noteFiles(task) {
 
 function titleField(task) {
   const save = (event) => {
-    const text = event.target.value.replace(/\s+/g, " ").trim();
+    const text = L.withoutBareTag(event.target.value).replace(/\s+/g, " ").trim();
     if (!drawing && isEdited(event.target) && text && text !== task.title) store.rename(task, text);
   };
   const nextOnEnter = (event) => {
@@ -235,6 +237,7 @@ function titleField(task) {
 function openTask(task) {
   if (!task.url) return; // Still being added to Notion
   stopAdding();
+  view.menu = null;
   view.open = task.url;
   view.justOpened = true;
   view.drafts.person = view.drafts.subtask = "";
@@ -257,41 +260,74 @@ const latest = (old) => old && store.state.tasks.find((task) => task === old || 
 
 const isIn = (task, lane) => task.lane === lane && (lane || task.waiting === L.ON_THEM);
 
+// A task dropped in a sorted list stays where it was dropped, so from then on that list has an order made by hand
+
 function dropOn(lane, onto, isBelow) {
   hideLine();
-  const task = latest(dragged), target = sorting() ? null : latest(onto);
+  const task = latest(dragged), target = latest(onto), by = sorting(lane);
   dragged = null;
   pressing = false;
   if (!task || task === target || (!target && isIn(task, lane))) return draw();
   arrive(task);
-  store.move(task, lane, L.reorder(store.state.tasks, lane, task, target, isBelow));
+  const orders = L.reorder(store.state.tasks, lane, task, target, isBelow, by);
+  if (by && (orders.length || !isIn(task, lane))) setSort(listOf(lane), "");
+  store.move(task, lane, orders);
   draw();
 }
 
 // The same options for a saved task and for a new one. Only where a change goes is different
 
 function details(task, edits = store) {
-  const toggleButton = (label, on, onclick, className) => button(label, onclick, { "aria-pressed": String(on), className });
-  const moves = L.LANES.map((lane) => toggleButton(lane, task.lane === lane, () => { if (task.lane !== lane) edits.move(task, lane); }));
-  if (task.waiting === L.ON_THEM) moves.push(toggleButton("Just waiting", !task.lane, () => { if (task.lane) edits.move(task, null); }));
-  moves.push(toggleButton("Flag", task.flag, () => edits.change(task, { flag: !task.flag }, task.flag ? "Flag removed" : "Flagged"), "flagged"));
-
-  const select = (id, label, chosen, choices, onPick) => el("select", { id, "aria-label": label, onchange: (event) => onPick(event.target.value) }, choices.map(([value, words]) => el("option", { value, ...(value === chosen ? { selected: "" } : {}) }, words)));
-  const priority = select("priority", "Priority", task.priority || "P3", [["P1", "High priority"], ["P2", "Medium priority"], ["P3", "Low priority"]],
-    (value) => edits.change(task, { priority: value, ...(value === "P1" ? { order: L.orderFor("P1", store.state.tasks) } : {}) }, "Priority changed"));
-  const waiting = select("waiting", "Who is waiting", task.waiting || "", [["", "Nobody is waiting"], [L.ON_ME, "They wait on me"], [L.ON_THEM, "I wait on them"]], (value) => edits.setWaiting(task, value || null));
-  const due = dueField(task, edits);
   const people = L.peopleOf(task).map((person) => el("span", { className: "person-tag" }, task.url ? button(fullName(person), () => startSwap(task.url, person), { "data-tip": "Change person", "aria-label": "Change " + fullName(person) }) : fullName(person), button("×", () => edits.removePerson(task, person), { "data-tip": "Remove person", "aria-label": "Remove " + fullName(person) })));
   const addPerson = el("form", { onsubmit: (event) => { event.preventDefault(); const name = (view.drafts.person || "").trim(); if (name) { view.drafts.person = ""; draw(); edits.addPerson(task, name); } } }, draftInput("person", "Add a person"));
   const page = L.safeLink(task.url);
 
   return el("div", { className: "details" },
-    el("div", { className: "moves", role: "group", "aria-label": "Move or mark" }, moves),
-    el("div", { className: "fields" }, priority, waiting, el("label", {}, "Due", due)),
+    task.url ? notesBox(task) : newNote(task),
+    chips(task, edits),
     el("div", { className: "fields" }, people, addPerson),
     !task.url || store.state.notes.get(task.url)?.editable ? subtaskList(task, edits) : null,
-    task.url ? [notesBox(task), noteFiles(task)] : newNote(task),
+    task.url ? noteFiles(task) : null,
     el("div", { className: "links" }, page ? el("a", { href: page, target: "_blank", rel: "noopener" }, "Open in Notion") : null, task.url ? null : button("Add task", () => addNew(task.place), { className: "yes" })));
+}
+
+// Date, flag, priority, tag and who waits, as a row of icons like in Apple Reminders. The page draws the menus itself,
+// because one drawn by the browser closes whenever the page is redrawn
+
+function chips(task, edits) {
+  const priority = task.priority || "P3", due = L.dueSign(task, today());
+  const setDue = (day) => edits.change(task, { due: day }, "Due date saved");
+  const setPriority = (value) => edits.change(task, { priority: value, ...(value === "P1" ? { order: L.orderFor("P1", store.state.tasks) } : {}) }, "Priority changed");
+  const dates = [...L.quickDays(today()).map(([name, day]) => choice(name, task.due === day, () => setDue(day))), dueField(task, edits), due ? choice("No date", false, () => setDue(null)) : null];
+  const priorities = [["P1", "High"], ["P2", "Medium"], ["P3", "Low"]].map(([value, name]) => choice(name, value === priority, () => setPriority(value)));
+  const waits = [[null, "Nobody is waiting"], [L.ON_ME, L.ON_ME], [L.ON_THEM, L.ON_THEM]].map(([value, name]) => choice(name, value === (task.waiting || null), () => edits.setWaiting(task, value)));
+  return el("div", { className: "chips" },
+    menuButton("Due", "Due date", [lineIcon("Due"), due ? due.words : "Add date"], dates, { className: "chip" + (due ? " on" : "") }),
+    button(lineIcon("Flag"), () => edits.change(task, { flag: !task.flag }, task.flag ? "Flag removed" : "Flagged"), { className: "chip flagged", "data-tip": task.flag ? "Remove flag" : "Flag", "aria-label": "Flag", "aria-pressed": String(task.flag) }),
+    menuButton("Priority", MARKS[priority]?.[1] || "Low priority", MARKS[priority]?.[0] || "!", priorities, { className: "chip marks " + priority }),
+    button("#", () => startTag(task), { className: "chip marks", "data-tip": "Add a tag", "aria-label": "Add a tag" }),
+    menuButton("Waiting", task.waiting || "Who is waiting", [lineIcon("I am waiting on"), task.waiting], waits, { className: "chip" + (task.waiting ? " on" : ""), "data-value": task.waiting || "" }));
+}
+
+// The # button types a # at the end of the task, where the list of tags opens
+
+function startTag(task) {
+  const field = document.getElementById(task.url ? "title" : "draft-" + task.place);
+  field.focus();
+  field.value = (L.withoutBareTag(field.value).trim() + " #").trim();
+  field.setSelectionRange(field.value.length, field.value.length);
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+// Saved on leaving the field, because each digit typed is already a date. Nothing is redrawn until then
+
+function dueField(task, edits) {
+  const save = ({ target }) => {
+    const day = target.value, isWhole = !target.validity.badInput && (!day || day >= "2000");
+    if (!drawing && isEdited(target) && isWhole) { remember(target); view.menu = null; edits.change(task, { due: day || null }, "Due date saved"); }
+    if (stale) draw();
+  };
+  return remember(el("input", { id: "due", type: "date", "aria-label": "Another day", value: (task.due || "").slice(0, 10), onblur: save, onkeydown: (event) => { if (event.key === "Enter") event.target.blur(); } }));
 }
 
 // Subtasks. A task that is still being written keeps its own in the choices under its line
@@ -318,22 +354,11 @@ function subtaskList(task, edits) {
   return el("div", { className: "subtasks" }, subtasksOf(task).map(row), el("form", { className: "subtask", onsubmit: (event) => { event.preventDefault(); add(); } }, field));
 }
 
-// Saved on leaving the field, because each digit typed is already a date. Nothing is redrawn until then
-
-function dueField(task, edits) {
-  const save = ({ target }) => {
-    const day = target.value, isWhole = !target.validity.badInput && (!day || day >= "2000");
-    if (!drawing && isEdited(target) && isWhole) { remember(target); edits.change(task, { due: day || null }, "Due date saved"); }
-    if (stale) draw();
-  };
-  return remember(el("input", { id: "due", type: "date", value: (task.due || "").slice(0, 10), onblur: save, onkeydown: (event) => { if (event.key === "Enter") event.target.blur(); } }));
-}
-
 function notesBox(task) {
   const notes = store.state.notes.get(task.url);
   if (!notes) return el("p", {}, "Loading notes");
   if (!notes.editable) return el("p", {}, notes.text + "\n\nThis note has formatting, so edit it in Notion.");
-  return remember(el("textarea", { id: "notes", "aria-label": "Notes", rows: "4", placeholder: "Write a note", value: L.noteWords(notes.text), onblur: (event) => { if (!drawing && isEdited(event.target)) store.saveNotes(task, L.withNote(store.state.notes.get(task.url).text, event.target.value)); } }));
+  return remember(el("textarea", { id: "notes", "aria-label": "Notes", rows: "1", placeholder: "Add a note", value: L.noteWords(notes.text), onblur: (event) => { if (!drawing && isEdited(event.target)) store.saveNotes(task, L.withNote(store.state.notes.get(task.url).text, event.target.value)); } }));
 }
 
 // Lists
@@ -362,8 +387,7 @@ const choose = ({ place }, fields) => { view.options[place] = { ...view.options[
 const withPerson = (task, person) => L.asPeople([...new Set([...L.peopleOf(task), person])]);
 const newEdits = {
   change: choose,
-  move: (task, lane) => choose(task, { lane }),
-  setWaiting: (task, waiting) => choose(task, { waiting, lane: waiting === L.ON_THEM ? null : task.lane || (task.place === "waiting" ? null : task.place) }),
+  setWaiting: (task, waiting) => choose(task, { waiting, lane: waiting === L.ON_THEM || task.place === "waiting" ? null : task.place }),
   changeSubtask: (task, from, to) => choose(task, { subtasks: L.changeSubtask(view.options[task.place]?.subtasks || "", from, to) }),
   removePerson: (task, person) => choose(task, L.asPeople(L.peopleOf(task).filter((other) => other !== person))),
   addPerson: async ({ place }, name) => {
@@ -372,10 +396,10 @@ const newEdits = {
   },
 };
 
-const newNote = ({ place }) => el("textarea", { id: "notes", "aria-label": "Notes", rows: "2", placeholder: "Write a note", value: view.options[place]?.note || "", oninput: (event) => { view.options[place] = { ...view.options[place], note: event.target.value }; } });
+const newNote = ({ place }) => el("textarea", { id: "notes", "aria-label": "Notes", rows: "1", placeholder: "Add a note", value: view.options[place]?.note || "", oninput: (event) => { view.options[place] = { ...view.options[place], note: event.target.value }; } });
 
 async function addNew(place, isLeaving = false) {
-  const text = view.drafts[place] || "", name = (view.drafts.person || "").trim(), options = chosen(place), line = () => document.getElementById("draft-" + place);
+  const text = L.withoutBareTag(view.drafts[place] || ""), name = (view.drafts.person || "").trim(), options = chosen(place), line = () => document.getElementById("draft-" + place);
   if (!text.trim()) return isLeaving ? draw() : line()?.focus();
   view.drafts[place] = view.drafts.person = "";
   delete view.options[place];
@@ -399,7 +423,7 @@ function startAdding(place) {
   if (left === place) return;
   view.adding = place;
   view.justAdding = true;
-  view.open = null;
+  view.open = view.menu = null;
   if (left) addNew(left, true);
   view.drafts.person = view.drafts.subtask = "";
   draw();
@@ -415,7 +439,7 @@ function addLine(place, label) {
   const field = draftInput(place, "New task", "New task in " + label), keepText = field.oninput;
   field.onfocus = () => { field.placeholder = "New task, @name or #tag"; startAdding(place); };
   field.onblur = () => { field.placeholder = "New task"; };
-  field.oninput = (event) => { keepText(event); startAdding(place); const waiting = document.getElementById("waiting"); if (waiting) waiting.value = newTask(place).waiting || ""; };
+  field.oninput = (event) => { keepText(event); startAdding(place); if (document.getElementById("menu-Waiting")?.dataset.value !== (newTask(place).waiting || "")) draw(); };
   return el("div", { className: "new", "data-move": "add " + place },
     el("form", { className: "add", onsubmit: (event) => { event.preventDefault(); addNew(place); } }, field),
     view.adding === place ? details(newTask(place), newEdits) : null);
@@ -426,18 +450,18 @@ const block = ({ person, tasks }, lane) => el("div", { className: "block" + (per
   person ? swapField(lane, person, tasks) : null,
   tasks.map((task) => card(task, { grouped: Boolean(person) })));
 
-const heading = (name, count) => el("div", { className: "heading", "data-move": name }, el("h2", {}, lineIcon(name), name), count === undefined ? null : el("span", {}, String(count)));
+const heading = (name, count) => el("div", { className: "heading", "data-move": name }, el("h2", {}, lineIcon(name), name), count === undefined ? null : el("span", {}, String(count)), L.LANES.includes(name) ? sortButton(name) : null);
 
 // A search opens every list, so nothing it finds stays hidden. A closed one still says what is late or due
 
 function foldingList(name, count, tasks, props, ...content) {
   const isClosed = view.closed.includes(name) && !view.search;
   const toggle = button([lineIcon(name), name, el("span", {}, String(count)), isClosed ? el("span", { className: "signals" }, L.dueCounts(tasks.filter((task) => !task.leftAt), today()).map(([state, words]) => dueTag(state, words))) : ""], () => toggleList(name), { id: "toggle-" + name.replaceAll(" ", "-"), className: "fold", "data-tip": isClosed ? "Show list" : "Hide list", "aria-expanded": String(!isClosed) });
-  return el("section", { "aria-label": name, ...props }, el("div", { className: "heading", "data-move": name }, el("h2", {}, toggle)), ...(isClosed ? [] : content));
+  return el("section", { "aria-label": name, ...props }, el("div", { className: "heading", "data-move": name }, el("h2", {}, toggle), !isClosed && "data-adds" in props ? sortButton(name) : null), ...(isClosed ? [] : content));
 }
 
 // Anywhere in a list counts: the task nearest to the cursor decides where the dragged one goes, and a line shows that place.
-// In a list without tasks, a closed one or a sorted one, the line goes under its heading
+// In a list without tasks, or a closed one, the line goes under its heading
 
 function nearestTask({ currentTarget, clientY }) {
   const places = [...currentTarget.querySelectorAll(".task")].map((node) => {
@@ -450,9 +474,8 @@ function nearestTask({ currentTarget, clientY }) {
 function markPlace(section, lane, { node, isBelow }) {
   const task = latest(dragged);
   if (!task) return hideLine();
-  if (sorting() && isIn(task, lane)) return hideLine();
-  if (!node || sorting()) return showLine(section.querySelector(".heading"), true);
-  const place = latest(node.task) && L.landing(store.state.tasks, lane, task, latest(node.task), isBelow);
+  if (!node) return showLine(section.querySelector(".heading"), true);
+  const place = latest(node.task) && L.landing(store.state.tasks, lane, task, latest(node.task), isBelow, sorting(lane));
   const next = place && [...section.querySelectorAll(".task")].find((other) => latest(other.task) === place.task);
   if (next) showLine(place.isWhole ? next.closest("[data-block]") : next, place.isBelow); else hideLine();
 }
@@ -465,8 +488,8 @@ const dropZone = (lane) => ({
 });
 
 function laneSection(lane, tasks) {
-  const main = lane === "Today", mine = L.inLane(tasks, lane, sorting()), groups = sorting() ? mine.map((task) => ({ person: null, tasks: [task] })) : L.groupTasks(mine), props = { className: "lane" + (main ? " main" : ""), ...dropZone(lane) };
-  const blocks = el("div", { className: "blocks" }, main && !mine.length ? el("p", { className: "empty" }, "Nothing on your plate today") : null, groups.map((group) => block(group, lane)), addLine(lane, lane));
+  const main = lane === "Today", mine = L.inLane(tasks, lane), props = { className: "lane" + (main ? " main" : ""), ...dropZone(lane) };
+  const blocks = el("div", { className: "blocks" }, main && !mine.length ? el("p", { className: "empty" }, "Nothing on your plate today") : null, L.groupTasks(mine, sorting(lane)).map((group) => block(group, lane)), addLine(lane, lane));
   if (["Later", "Ongoing"].includes(lane)) return foldingList(lane, mine.length, mine, props, blocks);
   return el("section", { "aria-label": lane, ...props }, heading(lane, main ? undefined : mine.length), blocks);
 }
@@ -478,7 +501,7 @@ function personRow(place, { person, tasks, since }) {
 }
 
 function peopleColumn(tasks) {
-  const onMe = L.waitingOnMe(tasks), onThem = L.iWaitOn(tasks, sorting());
+  const onMe = L.waitingOnMe(tasks), onThem = L.iWaitOn(tasks, sorting(null));
   return el("aside", { className: "column people", "aria-label": "People" },
     foldingList("I am waiting on", onThem.reduce((sum, row) => sum + row.tasks.length, 0), onThem.flatMap((row) => row.tasks), dropZone(null),
       onThem.map((row) => el("div", { "data-block": "" }, row.person ? personRow("waiting", row) : null, el("div", { className: row.person ? "owed" : "" }, row.tasks.map((task) => card(task, { grouped: true }))))),
@@ -504,6 +527,21 @@ async function check() {
 }
 
 const iconButton = (icon, label, tip, onclick, props = {}) => button(lineIcon(icon), onclick, { className: "icon", "data-tip": tip, "aria-label": label, ...props });
+
+// A button that opens a menu. Choosing something closes it and goes back to the button
+
+function menuButton(name, label, content, choices, props) {
+  const isOpen = view.menu === name;
+  return el("div", { className: "menus" },
+    button(content, () => { view.menu = isOpen ? null : name; draw(); }, { id: "menu-" + name.replaceAll(" ", "-"), "data-tip": isOpen ? null : label, "aria-label": label, "aria-expanded": String(isOpen), ...props }),
+    isOpen ? el("div", { className: "menu", role: "group", "aria-label": label }, choices) : null);
+}
+
+function choice(label, isChosen, onPick, props = {}) {
+  const pick = () => { const id = "menu-" + view.menu.replaceAll(" ", "-"); view.menu = null; onPick(); draw(); document.getElementById(id)?.focus({ preventScroll: true }); };
+  return button(label, pick, { "aria-pressed": String(isChosen), ...props });
+}
+
 // The menu shows each theme in its own colours. The desktop icon stays the same in all of them
 
 function chooseTheme(id) {
@@ -511,25 +549,21 @@ function chooseTheme(id) {
   setRain();
   keep("theme", id);
   icon = drawIcon();
-  view.menu = null;
-  draw();
 }
 
-function menuButton(name, label, choices, className = "icon") {
-  const isOpen = view.menu === name;
-  return el("div", { className: "menus" },
-    iconButton(name, label, isOpen ? null : label, () => { view.menu = isOpen ? null : name; draw(); }, { id: "menu-" + name, className, "aria-expanded": String(isOpen) }),
-    isOpen ? el("div", { className: "menu", role: "group", "aria-label": label }, choices) : null);
+const themeButton = () => menuButton("Theme", "Change theme", lineIcon("Theme"), THEMES.map(({ id, name }) => choice(name, currentTheme() === id, () => chooseTheme(id), { "data-theme": id })), { className: "icon" });
+
+// Sorting changes how a list is shown, never the order made by hand
+
+function setSort(list, id) {
+  view.sorts[list] = id;
+  keep("sorted-lists", view.sorts);
 }
 
-const themeButton = () => menuButton("Theme", "Change theme", THEMES.map(({ id, name }) => button(name, () => chooseTheme(id), { "data-theme": id, "aria-pressed": String(currentTheme() === id) })));
-
-// Sorting changes how every list is shown, never the order made by hand
-
-function sortButton() {
-  const choose = (id) => { view.sort = id; view.menu = null; keep("sort", id); draw(); };
-  const choices = [["", "My order"], ...Object.entries(SORT_NAMES)].map(([id, name]) => button(name, () => choose(id), { "aria-pressed": String(sorting() ? view.sort === id : !id) }));
-  return menuButton("Sort", sorting() ? "Sorted by " + SORT_NAMES[view.sort].toLowerCase() : "Sort by due date or tag", choices, sorting() ? "icon on" : "icon");
+function sortButton(list) {
+  const now = SORT_NAMES[view.sorts[list]] ? view.sorts[list] : "";
+  const choices = [["", "My order"], ...Object.entries(SORT_NAMES)].map(([id, name]) => choice(name, id === now, () => setSort(list, id)));
+  return el("div", { className: "sort" }, menuButton("Sort " + list, now ? "Sorted by " + SORT_NAMES[now].toLowerCase() : "Sort " + list, lineIcon("Sort"), choices, { className: now ? "on" : null }));
 }
 
 const checkButton = () => (view.step ? button(view.step, check, { id: "check", "aria-disabled": "true" }) : iconButton("Check", "Check Slack and Gmail", "Check Slack and Gmail for tasks", check, { id: "check" }));
@@ -554,7 +588,7 @@ function draw() {
   const { state } = store, focused = document.activeElement;
   const kept = focused?.id && app.contains(focused) ? { id: focused.id, value: focused.value, start: focused.selectionStart, end: focused.selectionEnd, typed: focused.matches("input, textarea"), edited: isEdited(focused) } : null;
   const control = !kept && focused?.matches("button, a") && app.contains(focused) ? { node: focused, place: alike(focused).indexOf(focused) } : null;
-  const tasks = state.tasks.map(stillShown).filter(matchesSearch), before = placesIn(app), lost = L.unplaced(tasks, sorting());
+  const tasks = state.tasks.map(stillShown).filter(matchesSearch), before = placesIn(app), lost = L.unplaced(tasks);
   if (![...L.waitingOnMe(tasks), ...L.iWaitOn(tasks)].some(({ person }) => person === view.person)) view.person = null;
   drawing = true;
   app.replaceChildren(...[
@@ -562,7 +596,7 @@ function draw() {
       el("div", { className: "status" },
         el("label", { className: "search", "data-tip": "Search tasks and people" }, lineIcon("Search"), el("input", { id: "search", type: "search", "aria-label": "Search tasks", placeholder: "Search", value: view.search, oninput: (event) => { view.search = event.target.value; draw(); } })),
         el("span", { role: "status" }, state.status),
-        state.loaded ? undoButton() : null, ask && state.loaded ? checkButton() : null, state.loaded ? sortButton() : null, iconButton("Refresh", "Refresh", "Refresh from Notion", () => update(true)), themeButton())),
+        state.loaded ? undoButton() : null, ask && state.loaded ? checkButton() : null, iconButton("Refresh", "Refresh", "Refresh from Notion", () => update(true)), themeButton())),
     view.checked ? el("p", { className: "checked", role: "status" }, view.checked) : null,
     suggestionBar(state.suggestions),
     state.loaded ? el("main", {},
@@ -592,6 +626,8 @@ function draw() {
     view.swap.justOpened = false;
   }
   view.justOpened = false;
+  const menu = app.querySelector(".menu"), over = menu ? menu.getBoundingClientRect().right - document.documentElement.clientWidth + 8 : 0;
+  if (over > 0) menu.style.marginLeft = -over + "px";
   if (view.justAdding) app.querySelector(".new .details")?.scrollIntoView({ block: "nearest", behavior: isStill() ? "auto" : "smooth" });
   view.justAdding = false;
   if (view.arrived?.isNew) app.querySelector(".arrived")?.scrollIntoView({ block: "nearest", behavior: isStill() ? "auto" : "smooth" });
@@ -613,7 +649,7 @@ function keepFinished() {
 
 // A redraw between press and release would lose the click, so it waits
 
-addEventListener("pointerdown", (event) => { pressing = true; pressedOutside = !event.target.closest(".task, .new, #people-list"); wasBusy = Boolean(view.open || view.adding || view.menu || document.activeElement?.matches("input, textarea, select")); }, true);
+addEventListener("pointerdown", (event) => { pressing = true; pressedOutside = !event.target.closest(".task, .new, #people-list"); wasBusy = Boolean(view.open || view.adding || view.menu || document.activeElement?.matches("input, textarea")); }, true);
 for (const name of ["pointerup", "pointercancel"]) addEventListener(name, () => setTimeout(() => { pressing = false; if (stale) draw(); }, 60), true);
 
 // So does one in the middle of an accented letter
@@ -631,8 +667,9 @@ addEventListener("click", ({ target }) => {
 });
 
 addEventListener("keydown", (event) => {
-  if (event.key === "Escape") { if (document.activeElement.closest(".new")) document.activeElement.blur(); closeTask(); stopAdding(); if (view.menu) { view.menu = null; draw(); } }
-  if (!store || event.altKey || event.target.closest?.("input, textarea, select")) return;
+  if (event.key === "Escape" && view.menu) { if (document.activeElement.closest(".menu")) document.activeElement.blur(); view.menu = null; return draw(); }
+  if (event.key === "Escape") { if (document.activeElement.closest(".new")) document.activeElement.blur(); closeTask(); stopAdding(); }
+  if (!store || event.altKey || event.target.closest?.("input, textarea")) return;
   if ((event.metaKey || event.ctrlKey) && event.key === "z" && !event.shiftKey) { event.preventDefault(); undo(); }
   if (event.metaKey || event.ctrlKey) return;
   const open = store.state.tasks.find(isOpened);

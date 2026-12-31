@@ -423,3 +423,23 @@ test("a subtask can be added, ticked, renamed and removed without touching the r
   assert.equal(L.changeSubtask(LIST, call, null), "Bring *all* keys\n- [x] Pack");
   assert.equal(L.changeSubtask(LIST, { words: "Gone", done: false }, null), null, "it is no longer there");
 });
+
+test("dragging in a sorted list keeps what is on screen, with the dragged task in its new place", () => {
+  const list = [next("late", 3, { due: "2026-12-01" }), next("soon", 1, { due: "2026-12-30" }), next("none", 2)], [late, , none] = list;
+  const by = L.SORTS.due, away = task({ title: "away", lane: "Later", order: 9 }), all = [...list, away];
+  const shown = (moved, orders) => { const now = all.map((one) => ({ ...one, ...(one === moved ? { lane: "Next" } : {}), ...orders.find(([other]) => other === one)?.[1] })); return L.inLane(now, "Next").map(({ title }) => title).join(" "); };
+  assert.equal(L.landing(all, "Next", none, late, false, by).task, late, "the line shows");
+  assert.equal(shown(none, L.reorder(all, "Next", none, late, false, by)), "none late soon");
+  assert.equal(shown(away, L.reorder(all, "Next", away, late, true, by)), "late away soon none");
+  assert.deepEqual(L.reorder(all, "Next", none, none, false, by), [], "dropped where it was");
+});
+
+test("a due date can be picked as today, tomorrow or next week", () => {
+  assert.deepEqual(L.quickDays(TODAY), [["Today", TODAY], ["Tomorrow", "2026-12-29"], ["Next week", "2027-01-04"]]);
+});
+
+test("a # left without a word is not kept", () => {
+  assert.equal(L.withoutBareTag("Pay rent #"), "Pay rent");
+  assert.equal(L.withoutBareTag("#"), "");
+  assert.equal(L.withoutBareTag("Pay rent #home"), "Pay rent #home");
+});
