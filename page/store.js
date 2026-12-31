@@ -23,7 +23,7 @@ const today = () => L.localDate(new Date());
 const STEPS = 100;
 
 export function createStore(mcp, onChange, finishedBefore = []) {
-  const state = { tasks: [], suggestions: [], users: new Map(), profiles: new Map(), photos: new Map(), files: new Map(), notes: new Map(), status: "Reading from Notion", loaded: false };
+  const state = { tasks: [], suggestions: [], users: new Map(), profiles: new Map(), photos: new Map(), files: new Map(), notes: new Map(), status: "Loading", loaded: false };
   const soughtPhotos = new Set(), soughtAgain = new Set(), latestText = new Map(), noAccess = new Map();
   let queue = Promise.resolve(), photoQueue = Promise.resolve(), noteQueue = Promise.resolve(), waiting = 0, changes = 0, steps = finishedBefore.map(finishedStep), undoing = null, failure = null, profileProblem = null;
 

@@ -140,7 +140,7 @@ function swapField(place, person, tasks) {
     className: "swap",
     onsubmit: (event) => { event.preventDefault(); const name = view.drafts.swap.trim(), isTyped = name && name !== view.swap.shown; close(); if (isTyped) store.changePerson(tasks, person, name); },
     onkeydown: (event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } },
-  }, draftInput("swap", "Name", "Who instead of " + fullName(person)), profile ? el("a", { href: profile, target: "_blank", rel: "noopener" }, "Notion profile") : null);
+  }, draftInput("swap", "Name", "Who instead of " + fullName(person)), profile ? el("a", { href: profile, target: "_blank", rel: "noopener" }, "Profile") : null);
   form.addEventListener("focusout", (event) => { if (!drawing && !form.contains(event.relatedTarget)) close(); });
   return form;
 }
@@ -293,14 +293,13 @@ function dropOn(lane, onto, isBelow) {
 function details(task, edits = store) {
   const people = L.peopleOf(task).map((person) => el("span", { className: "person-tag" }, task.url ? button(fullName(person), () => startSwap(task.url, person), { "data-tip": "Change person", "aria-label": "Change " + fullName(person) }) : fullName(person), button("×", () => edits.removePerson(task, person), { "data-tip": "Remove person", "aria-label": "Remove " + fullName(person) })));
   const addPerson = el("form", { onsubmit: (event) => { event.preventDefault(); const name = (view.drafts.person || "").trim(); if (name) { view.drafts.person = ""; draw(); edits.addPerson(task, name); } } }, draftInput("person", "Add a person"));
-  const page = L.safeLink(task.url);
 
   return el("div", { className: "details" },
     task.url ? notesBox(task) : newNote(task),
     chips(task, edits),
     el("div", { className: "fields" }, people, addPerson),
     task.url ? noteFiles(task) : null,
-    el("div", { className: "links" }, page ? el("a", { href: page, target: "_blank", rel: "noopener" }, "Open in Notion") : null, task.url ? null : button("Add task", () => addNew(task.place), { className: "yes" })));
+    task.url ? null : el("div", {}, button("Add task", () => addNew(task.place), { className: "yes" })));
 }
 
 // Date, flag, priority, tag and who waits, as a row of icons like in Apple Reminders. The page draws the menus itself,
@@ -345,7 +344,7 @@ function dueField(task, edits) {
 function notesBox(task) {
   const notes = store.state.notes.get(task.url);
   if (!notes) return el("p", {}, "Loading notes");
-  if (!notes.editable) return el("p", {}, notes.text + "\n\nThis note has formatting, so edit it in Notion.");
+  if (!notes.editable) return el("p", {}, notes.text + "\n\nThis note has formatting, so it can't be edited here.");
   return remember(el("textarea", { id: "notes", "aria-label": "Notes", rows: "1", placeholder: "Add a note", value: notes.text, onblur: (event) => { if (!drawing && isEdited(event.target)) store.saveNotes(task, event.target.value); } }));
 }
 
@@ -584,7 +583,7 @@ function draw() {
       el("div", { className: "status" },
         el("label", { className: "search", "data-tip": "Search tasks and people" }, lineIcon("Search"), el("input", { id: "search", type: "search", "aria-label": "Search tasks", placeholder: "Search", value: view.search, oninput: (event) => { view.search = event.target.value; draw(); } })),
         el("span", { role: "status" }, state.status),
-        state.loaded ? undoButton() : null, ask && state.loaded ? checkButton() : null, iconButton("Refresh", "Refresh", "Refresh from Notion", () => update(true)), themeButton())),
+        state.loaded ? undoButton() : null, ask && state.loaded ? checkButton() : null, iconButton("Refresh", "Refresh", "Refresh", () => update(true)), themeButton())),
     view.checked ? el("p", { className: "checked", role: "status" }, view.checked) : null,
     suggestionBar(state.suggestions),
     state.loaded ? el("main", {},
@@ -672,7 +671,7 @@ async function start(saved) {
   Object.assign(view.drafts, saved?.drafts);
   Object.assign(view.options, saved?.options);
   view.adding = [...L.LANES, "waiting"].find((place) => view.drafts[place]?.trim()) || null;
-  app.textContent = "Connecting to Notion";
+  app.textContent = "Loading";
   const mcp = window.claude ? await window.claude.use("mcp") : null;
   if (!mcp) { app.textContent = "This page can't reach Notion here. Open it in Claude while signed in. Your tasks are safe in Notion."; return; }
   connectors = mcp;
