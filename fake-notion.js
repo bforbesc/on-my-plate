@@ -21,7 +21,6 @@ export function fakeNotion() {
   add("t9", "Cluster quota", undefined, undefined, ["u4"], { ...onThem(3), "date:Due:start": day(1) });
   add("t10", "Logo approval", undefined, undefined, [], { ...onThem(8), "Other people": "Northwind" });
   notes["https://app.notion.com/p/t2"] = "She needs the table for Monday.<br />Include the new baseline.";
-  notes["https://app.notion.com/p/t4"] = "- [x] Read it\n- [ ] Check the figures\n- [ ] Send comments";
   notes["https://app.notion.com/p/t5"] = "Thursday suits everyone. Agenda: https://example.com/agenda\nhttps://docs.google.com/document/d/review-doc-0123456789/edit";
   notes[C.PHOTOS] = 'The first photo under each name.\n\n## Ana Silva\n\n<image source="notion-file-block://b1/f1?space_id=s&name=ana.png" />\n\n## Rui Matos\n\n## Priya Nair\n\n<image source="notion-file-block://b3/f3?space_id=s&name=priya.png">On holiday</image>';
   const portrait = (colour) => btoa(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 60"><rect width="40" height="60" fill="${colour}"/><circle cx="20" cy="24" r="9" fill="#fff"/><circle cx="20" cy="52" r="17" fill="#fff"/></svg>`);

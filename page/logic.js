@@ -50,25 +50,8 @@ export function readNotes(pageText) {
 // What shows under a task: the words of its note, without formatting marks. Links are left out, as they show by name
 
 export function notePreview({ text, editable }) {
-  const plain = editable ? noteWords(text) : text.replace(/<[^>]*>/g, "").replace(/\[([^\]]*)\]\((https?:[^)]+)\)/g, "$1 $2").replace(/\*\*|~~|^#+ /gm, "");
+  const plain = editable ? text : text.replace(/<[^>]*>/g, "").replace(/\[([^\]]*)\]\((https?:[^)]+)\)/g, "$1 $2").replace(/\*\*|~~|^#+ /gm, "");
   return plain.split(URL_PART).filter((part) => !safeLink(part)).join("").replace(/\s*\n\s*/g, "\n").trim();
-}
-
-// Subtasks are the checkboxes in a note, one per line. A change names the subtask it is about, because the note may have changed in Notion
-
-const readSubtask = (line) => { const [, mark, words] = line.match(/^\s*- \[([ x])\] ?(.*)$/) || []; return mark ? { words, done: mark === "x" } : null; };
-const subtaskLine = ({ words, done }) => "- [" + (done ? "x" : " ") + "] " + words;
-export const subtasksIn = (text) => text.split("\n").map(readSubtask).filter(Boolean);
-export const noteWords = (text) => text.split("\n").filter((line) => !readSubtask(line)).join("\n");
-export const withNote = (text, words) => [...(words ? [words] : []), ...text.split("\n").filter(readSubtask)].join("\n");
-
-export function changeSubtask(text, from, to) {
-  const lines = text ? text.split("\n") : [];
-  if (!from) return [...lines, subtaskLine(to)].join("\n");
-  const place = lines.findIndex((line) => { const found = readSubtask(line); return found?.words === from.words && found.done === from.done; });
-  if (place < 0) return null;
-  lines.splice(place, 1, ...(to ? [lines[place].match(/^\s*/)[0] + subtaskLine(to)] : []));
-  return lines.join("\n");
 }
 
 // The photo page: a heading with a name, then that person's photo

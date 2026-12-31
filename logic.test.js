@@ -366,7 +366,7 @@ test("a reply in a Slack thread keeps its thread, whichever of the two comes fir
   assert.equal(L.webLinks("slackMessage://example.slack.com/C0123ABCD/1798475520.426199/1798475600.000100"), web);
 });
 
-// Tags, sorting, subtasks and the waiting rule
+// Tags, sorting and the waiting rule
 
 test("a tag is a # and a word, so a number or a link is not one", () => {
   assert.deepEqual(L.tagsIn("Pay rent #home and #Flat-2, #ação"), ["#home", "#Flat-2", "#ação"]);
@@ -403,25 +403,8 @@ test("a flag is a checkbox in Notion", () => {
   assert.deepEqual(L.toProperties({ flag: false }), { Flag: "__NO__" });
 });
 
-const LIST = "Bring *all* keys\n- [ ] Call\n- [x] Pack";
-
-test("checkboxes in a note are its subtasks, and the rest is the note", () => {
-  assert.deepEqual(L.subtasksIn(LIST), [{ words: "Call", done: false }, { words: "Pack", done: true }]);
-  assert.equal(L.noteWords(LIST), "Bring *all* keys");
-  assert.equal(L.withNote(LIST, "New\nnote"), "New\nnote\n- [ ] Call\n- [x] Pack");
-  assert.equal(L.withNote(LIST, ""), "- [ ] Call\n- [x] Pack");
-  assert.equal(L.withNote("old", "new"), "new");
-  assert.equal(L.notePreview({ text: LIST, editable: true }), "Bring *all* keys");
-});
-
-test("a subtask can be added, ticked, renamed and removed without touching the rest", () => {
-  const call = { words: "Call", done: false };
-  assert.equal(L.changeSubtask("", null, call), "- [ ] Call");
-  assert.equal(L.changeSubtask(LIST, null, { words: "Pay $1", done: false }), LIST + "\n- [ ] Pay $1");
-  assert.equal(L.changeSubtask(LIST, call, { ...call, done: true }), LIST.replace("[ ]", "[x]"));
-  assert.equal(L.changeSubtask("a\n\t- [ ] Call", call, { ...call, words: "Ring $&" }), "a\n\t- [ ] Ring $&");
-  assert.equal(L.changeSubtask(LIST, call, null), "Bring *all* keys\n- [x] Pack");
-  assert.equal(L.changeSubtask(LIST, { words: "Gone", done: false }, null), null, "it is no longer there");
+test("checkboxes made in Notion show as lines of the note", () => {
+  assert.equal(L.notePreview({ text: "Bring keys\n- [ ] Call\n- [x] Pack", editable: true }), "Bring keys\n- [ ] Call\n- [x] Pack");
 });
 
 test("dragging in a sorted list keeps what is on screen, with the dragged task in its new place", () => {

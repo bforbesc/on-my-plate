@@ -854,7 +854,7 @@ test("a Slack app link typed in a note is saved as its web link", async () => {
   assert.deepEqual([notion.notes[task.url], store.state.notes.get(task.url).text, notion.notes[find("New one").url], store.state.notes.get(find("New one").url).text], [web, web, web, web]);
 });
 
-// Flags, subtasks and the waiting rule
+// Flags and the waiting rule
 
 test("choosing I wait on them moves the task to that list only, and undo brings it back", async () => {
   const { store, find, row } = await open();
@@ -885,40 +885,4 @@ test("a new task keeps its flag, priority and tags, and only a flagged one menti
   assert.deepEqual([row("Pay rent #home").Flag, row("Pay rent #home").Priority], ["__YES__", "P2"]);
   assert.equal(row("Water plants #home").Priority, "P1", "what was typed wins");
   assert.deepEqual([row("Read").Priority, "Flag" in row("Read")], ["P3", false]);
-});
-
-const T6 = "https://app.notion.com/p/t6";
-
-test("ticking a subtask keeps what was changed in Notion meanwhile, and undo unticks it", async () => {
-  const { notion, store, find } = await open();
-  notion.notes[T6] = "- [ ] Ask\n- [ ] Send";
-  await store.loadNotes(find("Budget request"));
-  notion.notes[T6] = "New line\n- [x] Ask\n- [ ] Send";
-  store.changeSubtask(find("Budget request"), { words: "Send", done: false }, { words: "Send", done: true });
-  assert.match(store.state.notes.get(T6).text, /- \[x\] Send/, "shows at once");
-  await store.idle();
-  assert.equal(notion.notes[T6], "New line\n- [x] Ask\n- [x] Send");
-  store.undo();
-  await store.idle();
-  assert.equal(notion.notes[T6], "New line\n- [x] Ask\n- [ ] Send");
-});
-
-test("a subtask that is gone from Notion is not written, and the page shows what is there", async () => {
-  const { notion, store, find } = await open();
-  notion.notes[T6] = "- [ ] Ask";
-  await store.loadNotes(find("Budget request"));
-  notion.notes[T6] = "- [ ] Ask Ana";
-  store.changeSubtask(find("Budget request"), { words: "Ask", done: false }, { words: "Ask", done: true });
-  await store.idle();
-  assert.equal(notion.notes[T6], "- [ ] Ask Ana");
-  assert.equal(store.state.notes.get(T6).text, "- [ ] Ask Ana");
-  assert.match(store.state.status, /changed in Notion/);
-});
-
-test("the first subtask can be added to a task without a note", async () => {
-  const { notion, store, find } = await open();
-  await store.loadNotes(find("Budget request"));
-  store.changeSubtask(find("Budget request"), null, { words: "Ask *Ana*", done: false });
-  await store.idle();
-  assert.equal(notion.notes[T6], "- [ ] Ask \\*Ana\\*");
 });

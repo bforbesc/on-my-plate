@@ -34,7 +34,7 @@ Make these inside one private page. Names of columns and options must match exac
 - Source: URL
 - Suggestion key: text
 
-Tags are words with a # in the title, and subtasks are checkboxes in the page, so neither needs a property.
+Tags are words with a # in the title, so they need no property.
 
 Saved views:
 

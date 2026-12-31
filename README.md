@@ -10,7 +10,7 @@
 
 - **Shows what matters now.** Tasks sit in Today, Next, Later and Ongoing. Drag the dots to reorder them or change lists, or tick them off.
 - **Warns you in time.** Due dates turn orange in the last three days and red once they are late. A closed list still says how many are late.
-- **Breaks big tasks down.** Give a task subtasks, a flag, and high, medium or low priority.
+- **Marks what stands out.** Give a task a flag, tags, and high, medium or low priority.
 - **Sorts itself when you ask.** The small icon on a list sorts it by due date or tag. Drag a task and the list goes back to your own order.
 - **Fits your taste.** Choose between four themes: light, dark, Matrix and Japandi.
 - **Forgives mistakes.** The arrow at the top takes back your last change, then the one before it, up to 100. Finished tasks stay out of the way, and come back in the list they were in.
@@ -22,13 +22,13 @@ It runs inside [Claude](https://claude.ai), and your tasks are saved in your own
 
 ## Adding a task
 
-Type it the way you would say it, then press Enter:
+Click the empty space under a list, type it the way you would say it, then press Enter:
 
 > Send the slides #course @ana fri p1
 
 That makes a task called "Send the slides #course", puts Ana on it, sets it for Friday and gives it high priority. "today" and "tomorrow" work too, and p2 and p3 are medium and low. Typing # offers the tags you already use.
 
-Or fill it in: click the empty space under a list, and a row of icons under the line sets the date, flag, priority, tag and who is waiting. People, subtasks and a note go there too. A task you are waiting on goes to "I am waiting on" by itself. Clicking away saves the task too.
+For everything else, press the ⓘ on the line or on any task: a row of icons sets the date, flag, priority, tag and who is waiting, next to a note and people. High priority shows a red circle, medium an orange one. A task you are waiting on goes to "I am waiting on" by itself. Clicking away saves the task too.
 
 ## Get your own
 

@@ -11,7 +11,7 @@ import { glideFrom, hideLine, isStill, placesIn, showGhost, showLine } from "./m
 setTheme(recall("theme"));
 setRain();
 const app = document.getElementById("app");
-const view = { open: null, justOpened: false, swap: null, person: null, search: "", drafts: {}, adding: null, justAdding: false, options: {}, closed: recall("closed-lists"), sorts: { ...recall("sorted-lists") }, arrived: null, menu: null, step: null, checked: "" };
+const view = { open: null, info: false, justOpened: false, swap: null, person: null, search: "", drafts: {}, adding: null, justAdding: false, options: {}, closed: recall("closed-lists"), sorts: { ...recall("sorted-lists") }, arrived: null, menu: null, step: null, checked: "" };
 const VERBS = { New: "Add", "Looks done": "Mark done", Changed: "Update", "Gone quiet": "Accept" };
 const ICONS = {
   Today: "M8 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4", // Sun
@@ -25,6 +25,7 @@ const ICONS = {
   Undo: "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3", // Arrow back
   Flag: "M6 21V4h11l-2.5 4L17 12H6", // Flag
   Sort: "M7 4v16M3.5 16.5L7 20l3.5-3.5M13 6h8M13 12h6M13 18h4", // Arrow down next to lines
+  Info: "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 11v5.5M12 7.5h.01", // i in a circle
   Due: "M4 6h16v14H4zM4 10.5h16M8 3.5V7M16 3.5V7", // Calendar
   Theme: "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 3v18M12 7.5l6.5-1M12 12h9M12 16.5l6.5 1", // Circle, half shaded
   Late: "M12 8v5M12 16.5h.01M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0", // Exclamation mark
@@ -161,16 +162,15 @@ const matchesSearch = (task) => [task.title, ...L.peopleOf(task).map(fullName)].
 const dueTag = (state, words) => el("span", { className: "due " + state }, ["late", "today"].includes(state) ? lineIcon("Late") : null, words);
 
 function card(task, { grouped = false } = {}) {
-  const isOpen = isOpened(task), must = task.priority === "P1";
+  const isOpen = isOpened(task), hasInfo = isOpen && view.info, must = task.priority === "P1";
   const faces = L.peopleOf(task).slice(grouped ? 1 : 0).map((person) => face(person, task.url));
   const waitingNote = task.waiting === L.ON_THEM && task.lane ? "Waiting for a reply" : "";
-  const subtasks = subtasksOf(task), done = subtasks.filter((one) => one.done).length;
-  const words = [L.subtitle(task, today()), waitingNote, done ? done + " of " + subtasks.length + " done" : ""].filter(Boolean).join(", "), due = L.dueSign(task, today());
-  const note = due || words ? el("small", {}, due && !isOpen ? dueTag(due.state, due.words) : null, words) : null;
+  const words = [L.subtitle(task, today()), waitingNote].filter(Boolean).join(", "), due = L.dueSign(task, today());
+  const note = due || words ? el("small", {}, due && !hasInfo ? dueTag(due.state, due.words) : null, words) : null;
   const isArriving = task.url && view.arrived?.url === task.url && Date.now() - view.arrived.at < ARRIVE_TIME;
   const since = task.leftAt || (isArriving ? view.arrived.at : null); // A redraw goes on with the animation instead of starting it again
   const node = el("article", {
-    className: "task" + (must ? " must" : "") + (isFaded(task) ? " faded" : "") + (task.leftAt ? " leaving" : isArriving ? " arrived" : ""), draggable: !isOpen,
+    className: "task" + (must ? " must" : task.priority === "P2" ? " medium" : "") + (isFaded(task) ? " faded" : "") + (task.leftAt ? " leaving" : isArriving ? " arrived" : ""), draggable: !isOpen,
     "data-move": task.url, style: since ? "--since: " + (since - Date.now()) + "ms" : null,
     ondragstart: (event) => { dragged = task; node.classList.add("lifted"); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", task.title); showGhost(event, task.title); },
     ondragend: () => { dragged = null; pressing = false; hideLine(); draw(); },
@@ -178,15 +178,16 @@ function card(task, { grouped = false } = {}) {
   el("div", { className: "row" },
     isOpen ? null : el("span", { className: "grip", "data-tip": "Drag to move" }, lineIcon("Drag")),
     button("", () => finish(task), { className: "tick", "data-tip": "Mark done", "aria-label": "Mark done: " + task.title + (must ? ", high priority" : "") }),
-    isOpen ? el("div", { className: "title" }, titleField(task), note)
+    isOpen ? el("div", { className: "title" }, el("div", { className: "typing" }, priorityMark(task), titleField(task)), note)
       : button([priorityMark(task), ...titleWords(task.title || "Untitled"), note], () => openTask(task), { className: "title", "aria-expanded": "false" }),
-    task.flag && !isOpen ? button(lineIcon("Flag"), () => store.change(task, { flag: false }, "Flag removed"), { className: "flag", "data-tip": "Remove flag", "aria-label": "Remove the flag from " + task.title }) : null,
+    task.url ? infoButton(hasInfo, () => { if (isOpen) toggleInfo(); else openTask(task, true); }, task.title) : null,
+    task.flag && !hasInfo ? button(lineIcon("Flag"), () => store.change(task, { flag: false }, "Flag removed"), { className: "flag", "data-tip": "Remove flag", "aria-label": "Remove the flag from " + task.title }) : null,
     faces.length ? el("span", { className: "faces" }, faces) : null,
     button("×", () => { if (isOpen) view.open = null; store.remove(task); }, { className: "delete", "data-tip": "Delete task", "aria-label": "Delete: " + task.title })),
   L.peopleOf(task).map((person) => swapField(task.url, person, [task])),
-  isOpen ? null : [underTask(task), ...subtasks.filter((one) => !one.done).map((one) => el("div", { className: "subtask" }, subtaskTick(task, one, store.changeSubtask), button(one.words, () => openTask(task), { className: "words" })))],
+  hasInfo ? null : underTask(task),
   fileChips([task.source], () => store.change(task, { source: "" }, "Link removed")),
-  isOpen ? details(task) : noteFiles(task));
+  hasInfo ? details(task) : noteFiles(task));
   node.task = task;
   return node;
 }
@@ -234,13 +235,25 @@ function titleField(task) {
   return remember(el("textarea", { id: "title", "data-people": "mention", "aria-label": "Task", rows: "1", value: task.title, onblur: save, onkeydown: nextOnEnter }));
 }
 
-function openTask(task) {
+// A click on a task edits its words. The i shows the rest: note, date, flag, priority, people
+
+const infoButton = (isShown, onPress, title) => button(lineIcon("Info"), onPress, { className: "info", onmousedown: (event) => event.preventDefault() /* The cursor stays in the text */, "data-tip": isShown ? "Hide details" : "Show details", "aria-label": "Details: " + title, "aria-expanded": String(isShown) });
+
+function toggleInfo() {
+  view.info = !view.info;
+  view.menu = null;
+  view.justAdding = Boolean(view.adding);
+  draw();
+}
+
+function openTask(task, info = false) {
   if (!task.url) return; // Still being added to Notion
   stopAdding();
   view.menu = null;
   view.open = task.url;
+  view.info = info;
   view.justOpened = true;
-  view.drafts.person = view.drafts.subtask = "";
+  view.drafts.person = "";
   draw();
   store.loadNotes(task);
 }
@@ -286,7 +299,6 @@ function details(task, edits = store) {
     task.url ? notesBox(task) : newNote(task),
     chips(task, edits),
     el("div", { className: "fields" }, people, addPerson),
-    !task.url || store.state.notes.get(task.url)?.editable ? subtaskList(task, edits) : null,
     task.url ? noteFiles(task) : null,
     el("div", { className: "links" }, page ? el("a", { href: page, target: "_blank", rel: "noopener" }, "Open in Notion") : null, task.url ? null : button("Add task", () => addNew(task.place), { className: "yes" })));
 }
@@ -330,35 +342,11 @@ function dueField(task, edits) {
   return remember(el("input", { id: "due", type: "date", "aria-label": "Another day", value: (task.due || "").slice(0, 10), onblur: save, onkeydown: (event) => { if (event.key === "Enter") event.target.blur(); } }));
 }
 
-// Subtasks. A task that is still being written keeps its own in the choices under its line
-
-function subtasksOf(task) {
-  const notes = task.url ? store.state.notes.get(task.url) : { text: task.subtasks || "", editable: true };
-  return notes?.editable ? L.subtasksIn(notes.text) : [];
-}
-
-const subtaskTick = (task, one, change) => button("", () => change(task, one, { ...one, done: !one.done }), { className: "subtick", "data-tip": one.done ? "Mark not done" : "Mark done", "aria-label": (one.done ? "Mark not done: " : "Mark done: ") + one.words });
-
-function subtaskList(task, edits) {
-  const row = (one, i) => {
-    let now = one; // Leaving the field saves its words just before a press on the tick or the cross
-    const change = (_, from, to) => { edits.changeSubtask(task, now, to && { ...to, words: to.words === from.words ? now.words : to.words }); now = to; };
-    const save = ({ target }) => { const words = target.value.trim(); if (!drawing && isEdited(target) && words) { remember(target); change(task, now, { ...now, words }); } };
-    return el("div", { className: "subtask" + (one.done ? " done" : "") }, subtaskTick(task, one, change),
-      remember(el("input", { id: "subtask-" + i, "aria-label": "Subtask", autocomplete: "off", value: one.words, onblur: save, onkeydown: (event) => { if (event.key === "Enter") event.target.blur(); } })),
-      button("×", () => change(task, one, null), { "data-tip": "Remove subtask", "aria-label": "Remove subtask: " + one.words }));
-  };
-  const field = draftInput("subtask", "Add a subtask");
-  const add = () => { const words = field.value.trim(); if (!words) return; view.drafts.subtask = field.value = ""; edits.changeSubtask(task, null, { words, done: false }); };
-  field.onblur = () => { if (!drawing) add(); };
-  return el("div", { className: "subtasks" }, subtasksOf(task).map(row), el("form", { className: "subtask", onsubmit: (event) => { event.preventDefault(); add(); } }, field));
-}
-
 function notesBox(task) {
   const notes = store.state.notes.get(task.url);
   if (!notes) return el("p", {}, "Loading notes");
   if (!notes.editable) return el("p", {}, notes.text + "\n\nThis note has formatting, so edit it in Notion.");
-  return remember(el("textarea", { id: "notes", "aria-label": "Notes", rows: "1", placeholder: "Add a note", value: L.noteWords(notes.text), onblur: (event) => { if (!drawing && isEdited(event.target)) store.saveNotes(task, L.withNote(store.state.notes.get(task.url).text, event.target.value)); } }));
+  return remember(el("textarea", { id: "notes", "aria-label": "Notes", rows: "1", placeholder: "Add a note", value: notes.text, onblur: (event) => { if (!drawing && isEdited(event.target)) store.saveNotes(task, event.target.value); } }));
 }
 
 // Lists
@@ -370,9 +358,9 @@ function lineIcon(name) {
   return icon;
 }
 
-const draftInput = (key, placeholder, label = placeholder) => el("input", { id: "draft-" + key, "data-people": key === "subtask" ? null : ["person", "swap"].includes(key) ? "whole" : "mention", "aria-label": label, placeholder, autocomplete: "off", value: view.drafts[key] || "", oninput: (event) => { view.drafts[key] = event.target.value; } });
+const draftInput = (key, placeholder, label = placeholder) => el("input", { id: "draft-" + key, "data-people": ["person", "swap"].includes(key) ? "whole" : "mention", "aria-label": label, placeholder, autocomplete: "off", value: view.drafts[key] || "", oninput: (event) => { view.drafts[key] = event.target.value; } });
 
-// A new task. Its line stays quiet until it is used: then the hint about names and all the options show.
+// A new task. Its line cannot be seen until the empty space of a list is clicked: then the hint about names shows, and the i that opens all the options.
 // Leaving it saves what was typed, like any other field, so nothing stays behind looking like a task
 
 const chosen = (place) => ({ ...(place === "waiting" ? { lane: null, waiting: L.ON_THEM } : { lane: place }), ...view.options[place] });
@@ -388,7 +376,6 @@ const withPerson = (task, person) => L.asPeople([...new Set([...L.peopleOf(task)
 const newEdits = {
   change: choose,
   setWaiting: (task, waiting) => choose(task, { waiting, lane: waiting === L.ON_THEM || task.place === "waiting" ? null : task.place }),
-  changeSubtask: (task, from, to) => choose(task, { subtasks: L.changeSubtask(view.options[task.place]?.subtasks || "", from, to) }),
   removePerson: (task, person) => choose(task, L.asPeople(L.peopleOf(task).filter((other) => other !== person))),
   addPerson: async ({ place }, name) => {
     const person = await store.personFor(name);
@@ -403,16 +390,17 @@ async function addNew(place, isLeaving = false) {
   if (!text.trim()) return isLeaving ? draw() : line()?.focus();
   view.drafts[place] = view.drafts.person = "";
   delete view.options[place];
+  if (!isLeaving) view.info = false;
   draw();
   if (!isLeaving) line()?.focus();
   const person = name && await store.personFor(name);
   if (person) Object.assign(options, withPerson({ ...L.EMPTY_TASK, ...options }, person));
-  const note = [options.note?.trim(), options.subtasks].filter(Boolean).join("\n"), isAdded = (person || !name) && await store.add(text, place, { ...options, note });
+  const isAdded = (person || !name) && await store.add(text, place, options);
   if (!isAdded) {
     view.drafts[place] = (text + " " + view.drafts[place]).trim();
     view.options[place] = { ...options, ...view.options[place] };
     if (!view.adding && !view.open) view.adding = place;
-    if (!person && view.adding === place) view.drafts.person ||= name;
+    if (!person && view.adding === place) { view.drafts.person ||= name; view.info ||= Boolean(name); }
   }
   view.justAdding = view.adding === place;
   draw();
@@ -423,9 +411,10 @@ function startAdding(place) {
   if (left === place) return;
   view.adding = place;
   view.justAdding = true;
+  view.info = false;
   view.open = view.menu = null;
   if (left) addNew(left, true);
-  view.drafts.person = view.drafts.subtask = "";
+  view.drafts.person = "";
   draw();
 }
 
@@ -436,13 +425,12 @@ function stopAdding() {
 }
 
 function addLine(place, label) {
-  const field = draftInput(place, "New task", "New task in " + label), keepText = field.oninput;
-  field.onfocus = () => { field.placeholder = "New task, @name or #tag"; startAdding(place); };
-  field.onblur = () => { field.placeholder = "New task"; };
+  const field = draftInput(place, "New task, @name or #tag", "New task in " + label), keepText = field.oninput;
+  field.onfocus = () => startAdding(place);
   field.oninput = (event) => { keepText(event); startAdding(place); if (document.getElementById("menu-Waiting")?.dataset.value !== (newTask(place).waiting || "")) draw(); };
   return el("div", { className: "new", "data-move": "add " + place },
-    el("form", { className: "add", onsubmit: (event) => { event.preventDefault(); addNew(place); } }, field),
-    view.adding === place ? details(newTask(place), newEdits) : null);
+    el("form", { className: "add", onsubmit: (event) => { event.preventDefault(); addNew(place); } }, field, view.adding === place ? infoButton(view.info, toggleInfo, "new task") : null),
+    view.adding === place && view.info ? details(newTask(place), newEdits) : null);
 }
 
 const block = ({ person, tasks }, lane) => el("div", { className: "block" + (person ? " grouped" : ""), "data-block": "" },
@@ -628,7 +616,7 @@ function draw() {
   view.justOpened = false;
   const menu = app.querySelector(".menu"), over = menu ? menu.getBoundingClientRect().right - document.documentElement.clientWidth + 8 : 0;
   if (over > 0) menu.style.marginLeft = -over + "px";
-  if (view.justAdding) app.querySelector(".new .details")?.scrollIntoView({ block: "nearest", behavior: isStill() ? "auto" : "smooth" });
+  if (view.justAdding) (app.querySelector(".new .details") || app.querySelector(".new:has(.info)"))?.scrollIntoView({ block: "nearest", behavior: isStill() ? "auto" : "smooth" });
   view.justAdding = false;
   if (view.arrived?.isNew) app.querySelector(".arrived")?.scrollIntoView({ block: "nearest", behavior: isStill() ? "auto" : "smooth" });
   glideFrom(before, app, view.arrived?.isNew ? view.arrived.url : null);

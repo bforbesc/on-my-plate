@@ -133,10 +133,12 @@ button.face:focus-visible { border-radius: var(--face-shape); }
 .tick { flex: none; width: 44px; height: 44px; margin: -10px -4px -10px -10px; display: grid; place-items: center; }
 .tick::before { content: ""; width: 19px; height: 19px; border: 1.5px solid var(--edge); border-radius: var(--tick-shape); }
 .must .tick::before { border-color: var(--must); border-radius: var(--seal-shape); background: var(--must); }
+.medium .tick::before { border-color: var(--today); border-radius: var(--seal-shape); background: var(--today); }
 .tick::before, .tick::after { grid-area: 1 / 1; }
 .tick::after { content: ""; width: 5px; height: 9px; margin-top: -2px; border: solid var(--faint); border-width: 0 1.8px 1.8px 0; transform: rotate(45deg); opacity: 0; }
 .tick:hover::after, .leaving .tick::after { opacity: 1; }
 .must .tick::after { border-color: var(--on-accent); }
+.medium .tick::after { border-color: var(--on-today); }
 .leaving .tick::after { border-color: var(--ground); }
 .people .tick::after { width: 4px; height: 7px; }
 
@@ -152,6 +154,8 @@ button.face:focus-visible { border-radius: var(--face-shape); }
 .title { flex: 1; min-height: 44px; margin: -10px 0; padding: 10px 0; line-height: 24px; overflow-wrap: anywhere; }
 .main .title { font-size: 18px; }
 .must .title { font-weight: 600; }
+.typing { display: flex; }
+.typing .mark { flex: none; }
 .title small { display: block; font-size: 14px; line-height: 20px; font-weight: 400; color: var(--soft); }
 .title textarea { display: block; width: 100%; padding: 0; border: 0; background: transparent; font-weight: inherit; line-height: inherit; resize: none; field-sizing: content; }
 .title textarea:focus-visible { outline: none; border-radius: 0; box-shadow: 0 1px var(--ink); }
@@ -174,6 +178,13 @@ button.face:focus-visible { border-radius: var(--face-shape); }
 .row:has(.face:nth-child(3)), .owed .row:has(.face:nth-child(2)) { flex-wrap: wrap; }
 .faces:has(.face:nth-child(3)), .owed .faces:has(.face:nth-child(2)) { flex: 0 0 calc(100% - 36px); flex-wrap: wrap; margin: 2px 0 2px 36px; }
 
+/* The i that shows the details of a task. It waits for the cursor, like the cross, and stays while the task is open */
+.info { flex: none; width: 34px; height: 44px; margin: -10px -4px; display: grid; place-items: center; font-size: 18px; opacity: 0; }
+.info svg { stroke: var(--rim); }
+.info[aria-expanded=true] svg { stroke-width: 2.6; }
+:is(.task:hover, .task:has(textarea), form.add) .info, .info:focus-visible { opacity: 1; }
+@media (hover: none) { .info { opacity: 1; } }
+
 /* Priority, tags and flags */
 .mark { margin-right: 6px; font-weight: 700; color: var(--soon); }
 .must .mark { color: var(--must); }
@@ -181,21 +192,6 @@ button.face:focus-visible { border-radius: var(--face-shape); }
 .flag { flex: none; width: 34px; height: 44px; margin: -10px -4px; display: grid; place-items: center; }
 .flag svg { fill: var(--soon); stroke: var(--soon); }
 
-/* Subtasks: a smaller circle under the task's own */
-.subtask { display: flex; align-items: center; gap: 4px; font-size: 14px; line-height: 20px; }
-.task > .subtask { margin-left: 29px; }
-.subtick { flex: none; align-self: flex-start; width: 30px; height: 32px; display: grid; place-items: center; }
-.subtick::before { content: ""; width: 14px; height: 14px; border: 1.5px solid var(--edge); border-radius: var(--tick-shape); }
-.subtick:hover::before { background: var(--line); }
-.done .subtick::before { border-color: var(--rim); background: var(--rim); box-shadow: inset 0 0 0 2px var(--ground); }
-.subtask .words { flex: 1; min-height: 32px; overflow-wrap: anywhere; }
-.details .subtick { height: 38px; }
-.details .subtask input { flex: 1; height: 38px; border-color: transparent; }
-.details .subtask input:is(:hover, :focus) { border-color: var(--line); }
-.details .done input { color: var(--soft); text-decoration: line-through; }
-
-.subtask button:last-child:not(.words) { width: 30px; height: 38px; text-align: center; font-size: 18px; color: var(--soft); }
-.subtask button:last-child:not(.words):hover { color: var(--must); }
 
 .under { margin: 0 0 2px 36px; font-size: 14px; line-height: 20px; color: var(--soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
 
@@ -257,13 +253,14 @@ form { display: flex; align-items: center; gap: 14px; }
 .swap a { font-size: 14px; white-space: nowrap; }
 .person + .swap { margin: 0 0 8px 44px; }
 .new { margin-top: -8px; }
+/* An unused line leaves its room empty, and a click there goes to the list */
+.new:has(form.add input:placeholder-shown):not(:focus-within, :has(.info)) { opacity: 0; pointer-events: none; }
 .new .details { scroll-margin-bottom: 20px; }
-form.add::before { content: "+"; flex: none; width: 23px; text-align: center; font-size: 18px; font-weight: 300; line-height: 1; color: var(--faint); }
-form.add input { flex: 1; height: 44px; padding: 0; border: 0; background: transparent; font-size: 14px; }
-form.add input:not(:placeholder-shown) { font-size: 16px; }
-.main form.add input:not(:placeholder-shown) { font-size: 18px; }
+form.add { gap: 12px; }
+form.add::before { content: ""; flex: none; width: 19px; height: 19px; margin: 0 2px; border: 1.5px solid var(--edge); border-radius: var(--tick-shape); }
+form.add input { flex: 1; min-width: 0; height: 44px; padding: 0; border: 0; background: transparent; font-size: 16px; }
+.main form.add input { font-size: 18px; }
 form.add ::placeholder { color: var(--faint); }
-form.add:is(:hover, :focus-within)::before, form.add:is(:hover, :focus-within) ::placeholder { color: var(--soft); }
 
 .person, .person button:not(.face) { display: flex; align-items: center; gap: 12px; }
 .person button:not(.face) { flex: 1; min-height: 46px; font-size: 14px; line-height: 18px; }
@@ -275,10 +272,10 @@ form.add:is(:hover, :focus-within)::before, form.add:is(:hover, :focus-within) :
 .owed { padding: 2px 0 8px 44px; display: flex; flex-direction: column; gap: 5px; }
 .people .title { min-height: 38px; margin: -7px 0; padding: 10px 0; font-size: 13px; line-height: 18px; }
 .people .tick { height: 38px; margin-block: -7px; }
-.people .tick::before { width: 15px; height: 15px; }
+.people :is(.tick, form.add)::before { width: 15px; height: 15px; }
 .people .task .face { width: 24px; height: 24px; font-size: 10px; }
 .people .faces { margin-top: 0; }
-.people :is(.title small, .under, .file, .task > .subtask) { font-size: 12px; line-height: 18px; }
+.people :is(.title small, .under, .file) { font-size: 12px; line-height: 18px; }
 .people :is(.details, .swap a, :is(form.add, .details, .swap) :is(input, textarea)) { font-size: 13px; }
 #people-list { position: absolute; z-index: 1; width: 280px; margin: 0; padding: 6px; border: 1px solid var(--line); border-radius: var(--box-shape); background: var(--card); box-shadow: 0 8px 28px rgb(0 0 0 / .1); list-style: none; }
 #people-list li { min-height: 44px; padding: 5px 10px; border-radius: min(9px, var(--box-shape)); line-height: 18px; display: flex; flex-direction: column; justify-content: center; cursor: pointer; }
@@ -298,7 +295,7 @@ form.add:is(:hover, :focus-within)::before, form.add:is(:hover, :focus-within) :
 [data-theme=japandi] h1 { letter-spacing: 0; }
 [data-theme=japandi] h2 { letter-spacing: .005em; }
 [data-theme=japandi] .main .heading { border-width: 1px; }
-[data-theme=japandi] .task:not(.must, .leaving) .tick::before { border-width: 2px; mask: conic-gradient(from 35deg, transparent 8%, black 22%); }
+[data-theme=japandi] .task:not(.must, .medium, .leaving) .tick::before { border-width: 2px; mask: conic-gradient(from 35deg, transparent 8%, black 22%); }
 [data-theme=japandi] .column { position: relative; }
 [data-theme=japandi] .column.second::before, [data-theme=japandi] .column.people::before { content: ""; position: absolute; inset: 0 auto 0 -32px; width: 1px; padding: 0; background: var(--line); }
 @media (max-width: 1130px) { [data-theme=japandi] .column.people::before { display: none; } }
