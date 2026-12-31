@@ -155,7 +155,7 @@ function face(person, place) {
 
 const isOpened = (task) => Boolean(task.url) && view.open === task.url;
 const isFaded = (task) => view.person && !L.peopleOf(task).includes(view.person);
-const matchesSearch = (task) => [task.title, ...L.peopleOf(task).map(fullName)].join(" ").toLowerCase().includes(view.search.toLowerCase());
+const matchesSearch = (task) => L.isFound(view.search, task.title, L.peopleOf(task).map(fullName));
 
 // One task
 
@@ -485,7 +485,7 @@ const block = ({ person, tasks }, lane) => el("div", { className: "block" + (per
   person ? swapField(lane, person, tasks) : null,
   tasks.map((task) => card(task, { grouped: Boolean(person) })));
 
-const heading = (name, count) => el("div", { className: "heading", "data-move": name }, el("h2", {}, lineIcon(name), name), count === undefined ? null : el("span", {}, String(count)), L.LANES.includes(name) ? sortButton(name) : null);
+const heading = (name, count) => el("div", { className: "heading", "data-move": name }, el("h2", {}, lineIcon(name), name), el("span", {}, String(count)), L.LANES.includes(name) ? sortButton(name) : null);
 
 // A search opens every list, so nothing it finds stays hidden. A closed one still says what is late or due
 
@@ -524,9 +524,9 @@ const dropZone = (lane) => ({
 
 function laneSection(lane, tasks) {
   const main = lane === "Today", mine = L.inLane(tasks, lane), props = { className: "lane" + (main ? " main" : ""), ...dropZone(lane) };
-  const blocks = el("div", { className: "blocks" }, main && !mine.length ? el("p", { className: "empty" }, "Nothing on your plate today") : null, L.groupTasks(mine, sorting(lane)).map((group) => block(group, lane)), addLine(lane, lane));
+  const blocks = el("div", { className: "blocks" }, main && !mine.length && !view.search ? el("p", { className: "empty" }, "Nothing on your plate today") : null, L.groupTasks(mine, sorting(lane)).map((group) => block(group, lane)), addLine(lane, lane));
   if (["Later", "Ongoing"].includes(lane)) return foldingList(lane, mine.length, mine, props, blocks);
-  return el("section", { "aria-label": lane, ...props }, heading(lane, main ? undefined : mine.length), blocks);
+  return el("section", { "aria-label": lane, ...props }, heading(lane, mine.length), blocks);
 }
 
 function personRow(place, { person, tasks, since }) {
@@ -543,7 +543,7 @@ function peopleColumn(tasks) {
       addLine("waiting", "I am waiting on")),
     foldingList("Waiting on me", tasks.filter((task) => task.waiting === L.ON_ME && task.lane !== "Done" && L.peopleOf(task).length).length, [], {}, // Its tasks show their dates in the other lists
 
-      onMe.length ? onMe.flatMap((row) => personRow("me", row)) : el("p", { className: "empty" }, "Nobody")));
+      onMe.flatMap((row) => personRow("me", row))));
 }
 
 // Checking Slack and Gmail, only when the button is pressed
@@ -638,7 +638,7 @@ function draw() {
   app.replaceChildren(...[
     el("header", {}, el("div", { className: "name" }, el("img", { src: icon, alt: "" }), el("h1", {}, "On my plate"), el("span", {}, new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }).replace(",", ""))),
       el("div", { className: "status" },
-        el("label", { className: "search", "data-tip": "Search tasks and people" }, lineIcon("Search"), el("input", { id: "search", type: "search", "aria-label": "Search tasks", placeholder: "Search", value: view.search, oninput: (event) => { view.search = event.target.value; draw(); } })),
+        el("label", { className: "search", "data-tip": "Search words, @people or #tags" }, lineIcon("Search"), el("input", { id: "search", type: "search", autocomplete: "off", "data-people": "mention", "aria-label": "Search tasks", placeholder: "Search", value: view.search, oninput: (event) => { view.search = event.target.value; draw(); } })),
         el("span", { role: "status" }, state.status),
         state.loaded ? undoButton() : null, ask && state.loaded ? checkButton() : null, iconButton("Refresh", "Refresh", "Refresh", () => update(true)), themeButton())),
     view.checked ? el("p", { className: "checked", role: "status" }, view.checked) : null,
@@ -736,7 +736,8 @@ async function start(saved) {
   connectors = mcp;
   store = createStore(mcp, draw, recall("finished-tasks"));
   startTips();
-  startTagging({ offer: (typed, sign) => (sign === "#" ? L.offerTags(typed, store.state.tasks).slice(0, 6) : store.offerPeople(typed)), onPick: (user) => store.state.users.set(user.id, user) });
+  const onTasks = () => [...new Set(store.state.tasks.flatMap(L.peopleOf))].map((id) => store.state.users.get(id) || { id, name: fullName(id) }); // A search offers only people it can find
+  startTagging({ offer: (typed, sign, id) => (sign === "#" ? L.offerTags(typed, store.state.tasks).slice(0, 6) : id === "search" ? L.offerPeople(typed, onTasks()).slice(0, 6) : store.offerPeople(typed)), onPick: (user) => store.state.users.set(user.id, user) });
   window.claude.use("sample").then((sample) => { ask = sample; draw(); });
   draw();
   update(true);

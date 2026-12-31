@@ -71,7 +71,7 @@ export function startTagging({ offer, onPick }) {
     const mine = ++turn;
     await new Promise((done) => setTimeout(done, 120)); // Waits for a pause in the typing
     if (mine !== turn) return;
-    const people = await offer(mention.typed, mention.sign);
+    const people = await offer(mention.typed, mention.sign, target.id);
     if (mine !== turn || document.activeElement?.id !== target.id) return;
     if (!people.length) return close();
     [fieldId, offered, chosen] = [target.id, people, first];

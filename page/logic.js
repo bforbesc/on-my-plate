@@ -219,6 +219,16 @@ export function offerTags(typed, tasks) {
   return unique.filter(([name]) => name.startsWith(wanted) && name !== wanted).map(([name]) => ({ name }));
 }
 
+// Searching. @ana looks at people and #cou at tags, both from their first letters. Everything else is looked for as it is typed.
+// A lone @ or # is someone still typing, so it hides nothing
+
+export function isFound(search, title, names) {
+  const words = wordsOf(plain(search)).filter((word) => !["@", "#"].includes(word)), text = plain(title), begins = (word) => (" " + text).includes(" " + word);
+  const isPerson = (word) => begins(word) || names.some((name) => (" " + plain(name)).includes(" " + word.slice(1).replaceAll(".", " ")));
+  const rest = words.filter((word) => !/^[@#]/.test(word)).join(" ");
+  return words.every((word) => (word[0] === "@" ? isPerson(word) : word[0] !== "#" || begins(word))) && [text, ...names.map(plain)].join(" ").includes(rest);
+}
+
 // Lists and groups
 
 export const NAMED = "name:";

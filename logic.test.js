@@ -438,3 +438,10 @@ test("a # left without a word is not kept", () => {
   assert.equal(L.withoutBareTag("#"), "");
   assert.equal(L.withoutBareTag("Pay rent #home"), "Pay rent #home");
 });
+
+test("search finds words, people with @ and tags with #, and all of them together", () => {
+  const finds = (search) => L.isFound(search, "Send the café bill #course @Nova", ["Ana Silva", "Big Client"]);
+  for (const search of ["", "send the", "cafe", "silva", "@ana", "@ana.silva", "@silva", "@big client", "@nova", "#cour", "#course @ana bill", "@", "#", "bill #"]) assert.ok(finds(search), search);
+  for (const search of ["@rui", "@lient", "#bill", "#ourse", "course @rui", "@send", "#ana", "bills"]) assert.ok(!finds(search), search);
+  assert.ok(L.isFound("@", "Nobody is on this one", []));
+});
