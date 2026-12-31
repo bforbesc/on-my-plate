@@ -28,7 +28,7 @@ Click the empty space under a list, type it the way you would say it, then press
 
 That makes a task called "Send the slides #course", puts Ana on it, sets it for Friday and gives it high priority. "today" and "tomorrow" work too, and p2 and p3 are medium and low. Typing # offers the tags you already use.
 
-For everything else, press the ⓘ on the line or on any task: a row of icons sets the date, flag, priority, tag and who is waiting, next to a note and people. High priority shows a red circle, medium an orange one. A task you are waiting on goes to "I am waiting on" by itself. Clicking away saves the task too.
+For everything else, press the ⓘ on the line or on any task: you can write a note there, and a row of icons sets the date, flag, priority, tag, people and who is waiting. High priority shows a red circle, medium an orange one. Drag the names of people left or right: the first is the main one, and the task stands under their face. A task you are waiting on goes to "I am waiting on" by itself. Enter or clicking away saves the task.
 
 ## Get your own
 

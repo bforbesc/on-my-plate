@@ -33,7 +33,7 @@ const ICONS = {
   Check: "M3 5.5h18v13H3zM3.5 6.5L12 13l8.5-6.5", // Envelope
   Refresh: "M19.9 11a8 8 0 1 0-2.2 6.7M20 5v6h-6", // Turning arrow
 };
-let store = null, connectors = null, ask = null, dragged = null, pressing = false, pressedOutside = false, wasBusy = false, stale = false, drawing = false, composing = false;
+let store = null, connectors = null, ask = null, dragged = null, draggedName = null, pressing = false, pressedOutside = false, pressedOffMenu = false, wasBusy = false, stale = false, drawing = false, composing = false;
 
 // This browser remembers which lists are closed, and the address and list of finished tasks, for Undo.
 // Without that memory lists start open and Undo starts empty
@@ -237,13 +237,13 @@ function titleField(task) {
 
 // A click on a task edits its words. The i shows the rest: note, date, flag, priority, people
 
-const infoButton = (isShown, onPress, title) => button(lineIcon("Info"), onPress, { className: "info", onmousedown: (event) => event.preventDefault() /* The cursor stays in the text */, "data-tip": isShown ? "Hide details" : "Show details", "aria-label": "Details: " + title, "aria-expanded": String(isShown) });
+const keepCursor = (event) => event.preventDefault(); // For onmousedown: the cursor stays in the text
+const infoButton = (isShown, onPress, title) => button(lineIcon("Info"), onPress, { className: "info", onmousedown: keepCursor, "data-tip": isShown ? "Hide details" : "Show details", "aria-label": "Details: " + title, "aria-expanded": String(isShown) });
 
 function toggleInfo() {
   view.info = !view.info;
-  view.menu = null;
   view.justAdding = Boolean(view.adding);
-  draw();
+  setMenu(null);
 }
 
 function openTask(task, info = false) {
@@ -291,18 +291,48 @@ function dropOn(lane, onto, isBelow) {
 // The same options for a saved task and for a new one. Only where a change goes is different
 
 function details(task, edits = store) {
-  const people = L.peopleOf(task).map((person) => el("span", { className: "person-tag" }, task.url ? button(fullName(person), () => startSwap(task.url, person), { "data-tip": "Change person", "aria-label": "Change " + fullName(person) }) : fullName(person), button("×", () => edits.removePerson(task, person), { "data-tip": "Remove person", "aria-label": "Remove " + fullName(person) })));
-  const addPerson = el("form", { onsubmit: (event) => { event.preventDefault(); const name = (view.drafts.person || "").trim(); if (name) { view.drafts.person = ""; draw(); edits.addPerson(task, name); } } }, draftInput("person", "Add a person"));
-
   return el("div", { className: "details" },
     task.url ? notesBox(task) : newNote(task),
     chips(task, edits),
-    el("div", { className: "fields" }, people, addPerson),
-    task.url ? noteFiles(task) : null,
-    task.url ? null : el("div", {}, button("Add task", () => addNew(task.place), { className: "yes" })));
+    peopleRow(task, edits),
+    task.url ? noteFiles(task) : null);
 }
 
-// Date, flag, priority, tag and who waits, as a row of icons like in Apple Reminders. The page draws the menus itself,
+// The names of the people. Dragging one left or right moves it, and the first is the main one: the task stands under that face
+
+function peopleRow(task, edits) {
+  const everyone = L.peopleOf(task), canMove = everyone.length > 1;
+  const tags = everyone.map((person) => {
+    const name = fullName(person);
+    return el("span", {
+      className: "person-tag", draggable: canMove, "data-tip": canMove ? "Drag to change the order" : null,
+      ondragstart: (event) => { event.stopPropagation(); draggedName = event.currentTarget; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", name); draggedName.classList.add("lifted"); },
+      ondragend: () => { draggedName = null; pressing = false; draw(); },
+    },
+    task.url ? button(name, () => startSwap(task.url, person), { "data-tip": canMove ? "Change person, or drag to change the order" : "Change person", "aria-label": "Change " + name }) : name,
+    button("×", () => edits.removePerson(task, person), { "data-tip": "Remove person", "aria-label": "Remove " + name }));
+  });
+  // A name dragged over another takes its place
+  let order = tags; // Only shown in another order until the drop, because moving the dragged name itself would end the drag
+  const makeRoom = (event) => {
+    if (!draggedName) return;
+    event.preventDefault();
+    const onto = event.target.closest(".person-tag");
+    if (!onto || onto === draggedName) return;
+    order = tags.filter((tag) => tag !== draggedName);
+    order.splice(tags.indexOf(onto), 0, draggedName);
+    order.forEach((tag, i) => { tag.style.order = i; });
+  };
+  const save = (event) => {
+    if (!draggedName) return;
+    makeRoom(event);
+    const people = order.map((tag) => everyone[tags.indexOf(tag)]);
+    if (people.join() !== everyone.join()) edits.change(task, L.asPeople(people), "Order of people changed");
+  };
+  return everyone.length ? el("div", { className: "fields", ondragenter: makeRoom /* So a quick drop counts too */, ondragover: makeRoom, ondrop: save }, tags) : null;
+}
+
+// Date, flag, priority, tag, person and who waits, as a row of icons like in Apple Reminders. The page draws the menus itself,
 // because one drawn by the browser closes whenever the page is redrawn
 
 function chips(task, edits) {
@@ -313,11 +343,26 @@ function chips(task, edits) {
   const priorities = [["P1", "High"], ["P2", "Medium"], ["P3", "Low"]].map(([value, name]) => choice(name, value === priority, () => setPriority(value)));
   const waits = [[null, "Nobody is waiting"], [L.ON_ME, L.ON_ME], [L.ON_THEM, L.ON_THEM]].map(([value, name]) => choice(name, value === (task.waiting || null), () => edits.setWaiting(task, value)));
   return el("div", { className: "chips" },
-    menuButton("Due", "Due date", [lineIcon("Due"), due ? due.words : "Add date"], dates, { className: "chip" + (due ? " on" : "") }),
-    button(lineIcon("Flag"), () => edits.change(task, { flag: !task.flag }, task.flag ? "Flag removed" : "Flagged"), { className: "chip flagged", "data-tip": task.flag ? "Remove flag" : "Flag", "aria-label": "Flag", "aria-pressed": String(task.flag) }),
+    menuButton("Due", due ? "Due date" : "Add a date", [lineIcon("Due"), due?.words], dates, { className: "chip" + (due ? " on" : "") }),
+    button(lineIcon("Flag"), () => edits.change(task, { flag: !task.flag }, task.flag ? "Flag removed" : "Flagged"), { className: "chip flagged", onmousedown: keepCursor, "data-tip": task.flag ? "Remove flag" : "Flag", "aria-label": "Flag", "aria-pressed": String(task.flag) }),
     menuButton("Priority", MARKS[priority]?.[1] || "Low priority", MARKS[priority]?.[0] || "!", priorities, { className: "chip marks " + priority }),
     button("#", () => startTag(task), { className: "chip marks", "data-tip": "Add a tag", "aria-label": "Add a tag" }),
+    menuButton("Person", "Add a person", lineIcon("Waiting on me"), personField(task, edits), { className: "chip" }),
     menuButton("Waiting", task.waiting || "Who is waiting", [lineIcon("I am waiting on"), task.waiting], waits, { className: "chip" + (task.waiting ? " on" : ""), "data-value": task.waiting || "" }));
+}
+
+// Adding someone also asks who waits on whom, unless the task says so already
+
+function personField(task, edits) {
+  const add = (event) => {
+    event.preventDefault();
+    const name = (view.drafts.person || "").trim();
+    if (!name) return;
+    setMenu(task.waiting ? null : "Waiting");
+    leaveMenu("Person");
+    edits.addPerson(task, name);
+  };
+  return el("form", { onsubmit: add }, draftInput("person", "Name", "Add a person"));
 }
 
 // The # button types a # at the end of the task, where the list of tags opens
@@ -389,7 +434,7 @@ async function addNew(place, isLeaving = false) {
   if (!text.trim()) return isLeaving ? draw() : line()?.focus();
   view.drafts[place] = view.drafts.person = "";
   delete view.options[place];
-  if (!isLeaving) view.info = false;
+  if (!isLeaving) { view.info = false; view.menu = null; }
   draw();
   if (!isLeaving) line()?.focus();
   const person = name && await store.personFor(name);
@@ -399,7 +444,7 @@ async function addNew(place, isLeaving = false) {
     view.drafts[place] = (text + " " + view.drafts[place]).trim();
     view.options[place] = { ...options, ...view.options[place] };
     if (!view.adding && !view.open) view.adding = place;
-    if (!person && view.adding === place) { view.drafts.person ||= name; view.info ||= Boolean(name); }
+    if (!person && view.adding === place) { view.drafts.person ||= name; if (name) { view.info = true; view.menu = "Person"; } }
   }
   view.justAdding = view.adding === place;
   draw();
@@ -417,7 +462,10 @@ function startAdding(place) {
   draw();
 }
 
+// The line gives up the cursor first, or the next drawing would put it back and start a new task again
+
 function stopAdding() {
+  if (document.activeElement.closest(".new")) document.activeElement.blur();
   const left = view.adding;
   view.adding = null;
   if (left) addNew(left, true);
@@ -469,7 +517,7 @@ function markPlace(section, lane, { node, isBelow }) {
 
 const dropZone = (lane) => ({
   "data-adds": lane || "waiting",
-  ondragover: (event) => { event.preventDefault(); markPlace(event.currentTarget, lane, nearestTask(event)); },
+  ondragover: (event) => { if (!dragged) return; event.preventDefault(); markPlace(event.currentTarget, lane, nearestTask(event)); },
   ondragleave: (event) => { if (!event.currentTarget.contains(event.relatedTarget)) hideLine(); },
   ondrop: (event) => { event.preventDefault(); const { node, isBelow } = nearestTask(event); dropOn(lane, node?.task, isBelow); },
 });
@@ -515,17 +563,26 @@ async function check() {
 
 const iconButton = (icon, label, tip, onclick, props = {}) => button(lineIcon(icon), onclick, { className: "icon", "data-tip": tip, "aria-label": label, ...props });
 
-// A button that opens a menu. Choosing something closes it and goes back to the button
+// A button that opens a menu. Choosing something closes it and goes back to the button, or to the line of a new task, where Enter adds it
+
+function setMenu(name) {
+  view.menu = name;
+  view.drafts.person = "";
+  view.namePerson = name === "Person";
+  draw();
+}
+
+const leaveMenu = (name) => document.getElementById(view.adding ? "draft-" + view.adding : "menu-" + name.replaceAll(" ", "-"))?.focus({ preventScroll: true });
 
 function menuButton(name, label, content, choices, props) {
   const isOpen = view.menu === name;
   return el("div", { className: "menus" },
-    button(content, () => { view.menu = isOpen ? null : name; draw(); }, { id: "menu-" + name.replaceAll(" ", "-"), "data-tip": isOpen ? null : label, "aria-label": label, "aria-expanded": String(isOpen), ...props }),
+    button(content, () => setMenu(isOpen ? null : name), { id: "menu-" + name.replaceAll(" ", "-"), "data-tip": isOpen ? null : label, "aria-label": label, "aria-expanded": String(isOpen), ...props }),
     isOpen ? el("div", { className: "menu", role: "group", "aria-label": label }, choices) : null);
 }
 
 function choice(label, isChosen, onPick, props = {}) {
-  const pick = () => { const id = "menu-" + view.menu.replaceAll(" ", "-"); view.menu = null; onPick(); draw(); document.getElementById(id)?.focus({ preventScroll: true }); };
+  const pick = () => { const name = view.menu; view.menu = null; onPick(); draw(); leaveMenu(name); };
   return button(label, pick, { "aria-pressed": String(isChosen), ...props });
 }
 
@@ -570,7 +627,7 @@ function suggestionBar([first, ...rest]) {
 const alike = (node) => [...app.querySelectorAll(node.tagName)].filter((other) => other.ariaLabel === node.ariaLabel && other.textContent === node.textContent);
 
 function draw() {
-  if (dragged || pressing || composing || document.activeElement?.id === "due") { stale = true; return; }
+  if (dragged || draggedName || pressing || composing || document.activeElement?.id === "due") { stale = true; return; }
   stale = false;
   const { state } = store, focused = document.activeElement;
   const kept = focused?.id && app.contains(focused) ? { id: focused.id, value: focused.value, start: focused.selectionStart, end: focused.selectionEnd, typed: focused.matches("input, textarea"), edited: isEdited(focused) } : null;
@@ -613,6 +670,8 @@ function draw() {
     view.swap.justOpened = false;
   }
   view.justOpened = false;
+  if (view.namePerson) document.getElementById("draft-person")?.focus({ preventScroll: true });
+  view.namePerson = false;
   const menu = app.querySelector(".menu"), over = menu ? menu.getBoundingClientRect().right - document.documentElement.clientWidth + 8 : 0;
   if (over > 0) menu.style.marginLeft = -over + "px";
   if (view.justAdding) (app.querySelector(".new .details") || app.querySelector(".new:has(.info)"))?.scrollIntoView({ block: "nearest", behavior: isStill() ? "auto" : "smooth" });
@@ -636,7 +695,7 @@ function keepFinished() {
 
 // A redraw between press and release would lose the click, so it waits
 
-addEventListener("pointerdown", (event) => { pressing = true; pressedOutside = !event.target.closest(".task, .new, #people-list"); wasBusy = Boolean(view.open || view.adding || view.menu || document.activeElement?.matches("input, textarea")); }, true);
+addEventListener("pointerdown", (event) => { pressing = true; pressedOutside = !event.target.closest(".task, .new, #people-list"); pressedOffMenu = !event.target.closest(".menus, #people-list"); wasBusy = Boolean(view.open || view.adding || view.menu || document.activeElement?.matches("input, textarea")); }, true);
 for (const name of ["pointerup", "pointercancel"]) addEventListener(name, () => setTimeout(() => { pressing = false; if (stale) draw(); }, 60), true);
 
 // So does one in the middle of an accented letter
@@ -647,15 +706,15 @@ addEventListener("compositionend", () => { composing = false; if (stale) draw();
 // A press on the empty space of a list starts a new task there. While something is open, it only closes that
 
 addEventListener("click", ({ target }) => {
-  if (view.menu && !target.closest(".menus")) { view.menu = null; draw(); }
   if (pressedOutside) { closeTask(); stopAdding(); }
+  if (pressedOffMenu && view.menu) setMenu(null);
   if (pressedOutside && !wasBusy && !target.closest("button, a, label, .heading, .group, .person")) document.getElementById("draft-" + target.closest("[data-adds]")?.dataset.adds)?.focus();
-  pressedOutside = false;
+  pressedOutside = pressedOffMenu = false;
 });
 
 addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && view.menu) { if (document.activeElement.closest(".menu")) document.activeElement.blur(); view.menu = null; return draw(); }
-  if (event.key === "Escape") { if (document.activeElement.closest(".new")) document.activeElement.blur(); closeTask(); stopAdding(); }
+  if (event.key === "Escape" && view.menu) { if (document.activeElement.closest(".menu")) document.activeElement.blur(); return setMenu(null); }
+  if (event.key === "Escape") { closeTask(); stopAdding(); }
   if (!store || event.altKey || event.target.closest?.("input, textarea")) return;
   if ((event.metaKey || event.ctrlKey) && event.key === "z" && !event.shiftKey) { event.preventDefault(); undo(); }
   if (event.metaKey || event.ctrlKey) return;

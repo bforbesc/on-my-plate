@@ -28,7 +28,7 @@ Make these inside one private page. Names of columns and options must match exac
 - Flag: checkbox
 - Waiting: select with They wait on me, I wait on them
 - People: person, with notifications set to None so nobody is notified when tagged
-- Other people: text
+- Other people: text. The names of people outside Notion. An @ among them holds the place of someone from People, so the order of both is kept
 - Due, Waiting since, Today since, Done on: date
 - Order: number
 - Source: URL

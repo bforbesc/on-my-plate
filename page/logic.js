@@ -222,8 +222,22 @@ export function offerTags(typed, tasks) {
 // Lists and groups
 
 export const NAMED = "name:";
-export const peopleOf = (task) => [...task.people, ...task.other.split(",").map((name) => name.trim()).filter(Boolean).map((name) => NAMED + name)];
-export const asPeople = (everyone) => ({ people: everyone.filter((id) => !id.startsWith(NAMED)), other: everyone.filter((id) => id.startsWith(NAMED)).map((id) => id.slice(NAMED.length)).join(", ") });
+
+// The first person on a task is the main one. Notion keeps its people and other names apart, so when a name comes before
+// one of its people, an @ among the names holds that person's place: "Acme, @" is Acme and then someone in Notion
+
+export function peopleOf({ people, other }) {
+  const names = other.split(",").map((name) => name.trim()).filter(Boolean), left = [...people];
+  if (!names.includes("@")) return [...people, ...names.map((name) => NAMED + name)];
+  return [...names.map((name) => (name === "@" ? left.shift() : NAMED + name)).filter(Boolean), ...left];
+}
+
+export function asPeople(everyone) {
+  const people = everyone.filter((id) => !id.startsWith(NAMED)), places = everyone.map((id) => (id.startsWith(NAMED) ? id.slice(NAMED.length) : "@"));
+  const names = places.filter((name) => name !== "@"), isUsual = places.slice(0, people.length).every((name) => name === "@");
+  return { people, other: (isUsual ? names : places).join(", ") };
+}
+
 const byOrder = (a, b) => a.order - b.order;
 const lastWithout = (keyOf) => (a, b) => { const [one, other] = [keyOf(a), keyOf(b)]; return !one - !other || (one || "").localeCompare(other || "") || byOrder(a, b); };
 export const SORTS = { due: lastWithout((task) => task.due), tag: lastWithout((task) => plain(tagsIn(task.title)[0] || "")) };

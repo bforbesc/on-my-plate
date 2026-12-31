@@ -67,6 +67,18 @@ test("someone without a Notion account still counts as a person", () => {
   assert.deepEqual(L.peopleOf(task({ title: "x", people: ["u1"], other: "Anthropic, Bynd" })), ["u1", "name:Anthropic", "name:Bynd"]);
 });
 
+test("the first person on a task can be anyone, and that order survives saving", () => {
+  for (const order of [["name:Acme", "u1"], ["u2", "name:Acme", "u1", "name:Bynd"], ["u1", "u2", "name:Acme"], ["name:Acme"], []]) {
+    assert.deepEqual(L.peopleOf(L.asPeople(order)), order);
+  }
+  assert.deepEqual(L.asPeople(["u1", "name:Acme"]), { people: ["u1"], other: "Acme" });
+});
+
+test("people added or removed in Notion do not break the order", () => {
+  assert.deepEqual(L.peopleOf({ people: ["u1", "u2"], other: "Acme, @" }), ["name:Acme", "u1", "u2"]);
+  assert.deepEqual(L.peopleOf({ people: [], other: "Acme, @" }), ["name:Acme"]);
+});
+
 test("the People column counts who waits on me and lists what I wait for", () => {
   const tasks = [
     task({ title: "a", waiting: "They wait on me", people: ["ana"], waitingSince: "2026-12-26" }),
